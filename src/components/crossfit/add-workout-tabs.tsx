@@ -63,6 +63,8 @@ export interface AddWorkoutTabsProps {
   // Hide vest requirements in the Smart Builder (programming sections
   // leave vest gear to the athlete).
   hideVest?: boolean;
+  // Show the Smart Builder's section-kind picker (personal-log flow only).
+  showKindPicker?: boolean;
   // Authoring context forwarded to the Smart Builder's title suggestion.
   // See SmartBuilderContext for the shape.
   builderContext?: SmartBuilderContext;
@@ -88,6 +90,7 @@ export function AddWorkoutTabs({
   lockedDate,
   hidePartner,
   hideVest,
+  showKindPicker,
   builderContext,
 }: AddWorkoutTabsProps) {
   return (
@@ -128,6 +131,7 @@ export function AddWorkoutTabs({
           hideDateInput={lockedDate}
           hidePartner={hidePartner}
           hideVest={hideVest}
+          showKindPicker={showKindPicker}
           context={builderContext}
         />
       </TabsContent>

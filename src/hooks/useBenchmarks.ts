@@ -6,6 +6,7 @@ import type {
   BenchmarkHistoryResponse,
   RepMaxTarget,
   ScoreAggregation,
+  VestRequirement,
 } from "@/types/crossfit";
 import type { CreatePartInput } from "@/hooks/useWorkouts";
 
@@ -72,6 +73,10 @@ export interface CreateBenchmarkInput {
   partnerCount?: number;
   // "total_reps" → sections sum into one combined score. Omit for per-part.
   scoreAggregation?: ScoreAggregation | null;
+  // Vest requirement carried onto the benchmark template (e.g. Murph).
+  vestRequirement?: VestRequirement;
+  vestWeightMaleLb?: number;
+  vestWeightFemaleLb?: number;
   parts: CreatePartInput[];
 }
 

@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { crossfitWorkouts, workoutSessions, type WorkoutSession } from "@/db/schema";
+import {
+  crossfitWorkouts,
+  workoutSessions,
+  WORKOUT_SESSION_KINDS,
+  type WorkoutSession,
+  type WorkoutSessionKind,
+} from "@/db/schema";
 import { and, eq, isNull } from "drizzle-orm";
 import { getSessionUser } from "@/lib/session";
 import { canCreateWorkoutInGym } from "@/lib/authz/workout";
@@ -121,7 +127,18 @@ export async function POST(req: NextRequest) {
     vestWeightFemaleLb,
     isPartner,
     partnerCount,
+    kind: rawKind,
   } = body;
+
+  // Section kind for a personal log. The athlete picks it in the builder
+  // (defaulting to 'wod'); anything unrecognized falls back to 'wod' so a
+  // personal workout no longer reads "CUSTOM" by default. On the community
+  // write path this is ignored — gym content is fixed to 'wod' below.
+  const personalKind: WorkoutSessionKind =
+    typeof rawKind === "string" &&
+    (WORKOUT_SESSION_KINDS as readonly string[]).includes(rawKind)
+      ? (rawKind as WorkoutSessionKind)
+      : "wod";
 
   // Gym-workout authorization: only coaches/admins of the target gym can
   // create gym programming. Personal workouts (communityId omitted/null)
@@ -220,12 +237,10 @@ export async function POST(req: NextRequest) {
           userId: targetCommunityId ? null : user.id,
           communityId: targetCommunityId,
           workoutDate,
-          // 'wod' is the gym-programmed-section taxonomy; on a personal
-          // log it's noise that pollutes downstream analytics and forces
-          // the synthetic-workout reader's owner-section logic. Personal
-          // adds default to 'custom' so 'wod' unambiguously means a
-          // gym-programmed WOD section.
-          kind: targetCommunityId ? "wod" : "custom",
+          // Gym content is fixed to 'wod'. Personal logs use the athlete's
+          // chosen kind (defaulting to 'wod'), so a self-logged workout is
+          // classified as a WOD/skill/warm-up instead of always "Custom".
+          kind: targetCommunityId ? "wod" : personalKind,
           position: 0,
           isScored: true,
           source: source || "benchmark",
@@ -323,7 +338,7 @@ export async function POST(req: NextRequest) {
           communityId: targetCommunityId,
           workoutDate,
           // See benchmark fast-path above for the kind default rationale.
-          kind: targetCommunityId ? "wod" : "custom",
+          kind: targetCommunityId ? "wod" : personalKind,
           position: 0,
           isScored: true,
           source:

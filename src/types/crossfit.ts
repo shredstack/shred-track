@@ -1057,6 +1057,10 @@ export interface WorkoutBuilderForm {
   workoutDate: string;
   parts: WorkoutBuilderPart[];
   benchmarkWorkoutId?: string | null;
+  // Section kind (main WOD / skill work / warm-up / …). Only surfaced by the
+  // personal-log builder via SmartBuilder's `showKindPicker`; coaches set the
+  // kind from their programming UI and gym/community writes ignore this field.
+  kind?: WorkoutSectionKindDisplay;
   // Workout-level vest fields. Three-state: 'none' | 'optional' | 'required'.
   vestRequirement?: VestRequirement;
   vestWeightMaleLb?: string;

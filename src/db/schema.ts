@@ -1401,6 +1401,16 @@ export const workoutSessions = pgTable(
     index("workout_sessions_day_order_idx")
       .on(table.communityId, table.workoutDate, table.position)
       .where(sql`community_id is not null`),
+    // One session per (owner scope, date, template). Backstops the app-level
+    // findExistingSession guard against the POST /api/workouts double-submit
+    // race that produced duplicate cards. Scope column differs (personal keys
+    // on user_id, gym on community_id) and only one is ever set.
+    uniqueIndex("workout_sessions_user_template_date_unique")
+      .on(table.userId, table.workoutDate, table.crossfitWorkoutId)
+      .where(sql`user_id is not null and crossfit_workout_id is not null`),
+    uniqueIndex("workout_sessions_community_template_date_unique")
+      .on(table.communityId, table.workoutDate, table.crossfitWorkoutId)
+      .where(sql`community_id is not null and crossfit_workout_id is not null`),
     index("workout_sessions_programming_release_idx")
       .on(table.programmingReleaseId)
       .where(sql`programming_release_id is not null`),

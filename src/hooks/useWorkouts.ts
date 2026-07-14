@@ -19,6 +19,7 @@ import type {
   PartnerWorkMode,
   PerAthleteResult,
   VestRequirement,
+  WorkoutSectionKindDisplay,
 } from "@/types/crossfit";
 import type { RepSchemeParsed } from "@/lib/crossfit/rep-scheme-parser";
 
@@ -525,6 +526,9 @@ export interface CreateWorkoutInput {
   /** Set to a gym's id to make this gym programming. Caller must be a
    *  coach/admin of that gym. Omit/null for a personal workout. */
   communityId?: string | null;
+  /** Section kind for a personal log (WOD / skill / warm-up / …). Ignored on
+   *  the community write path, which fixes gym content to 'wod'. */
+  kind?: WorkoutSectionKindDisplay;
   vestRequirement?: VestRequirement;
   vestWeightMaleLb?: number;
   vestWeightFemaleLb?: number;
@@ -537,6 +541,8 @@ export interface UpdateWorkoutInput {
   title?: string;
   description?: string;
   workoutDate: string;
+  /** Re-classify the section kind on a personal workout edit. */
+  kind?: WorkoutSectionKindDisplay;
   vestRequirement?: VestRequirement;
   vestWeightMaleLb?: number;
   vestWeightFemaleLb?: number;

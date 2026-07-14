@@ -344,6 +344,9 @@ function CrossfitPageBody() {
         // In gym mode (coach view), write the workout into the gym so all
         // active members see it. Personal view stays personal.
         communityId: inGymMode && isCoach ? activeMembership!.communityId : null,
+        // Athlete-chosen section kind (personal logs). Ignored on the
+        // community write path, which fixes gym content to 'wod'.
+        kind: form.kind,
         vestRequirement: form.vestRequirement ?? "none",
         vestWeightMaleLb: form.vestWeightMaleLb
           ? parseFloat(form.vestWeightMaleLb)
@@ -457,6 +460,7 @@ function CrossfitPageBody() {
           title: form.title || undefined,
           description: form.description || undefined,
           workoutDate: form.workoutDate || dateStr,
+          kind: form.kind,
           vestRequirement: form.vestRequirement ?? "none",
           vestWeightMaleLb: form.vestWeightMaleLb
             ? parseFloat(form.vestWeightMaleLb)
@@ -941,6 +945,10 @@ function CrossfitPageBody() {
             onSaveFromBenchmark={handleSaveFromBenchmark}
             onCancel={() => setShowAddWorkout(false)}
             isBenchmarkSubmitting={createWorkoutFromBenchmark.isPending}
+            // Personal logs let the athlete classify the workout (WOD /
+            // skill / warm-up). When a coach adds into the gym from here the
+            // kind is fixed by the community write path, so hide the picker.
+            showKindPicker={!(inGymMode && isCoach)}
           />
         </DialogContent>
       </Dialog>
@@ -1015,6 +1023,9 @@ function CrossfitPageBody() {
               saveLabel="Save Changes"
               onSave={handleSaveEdit}
               onCancel={() => setEditingWorkoutId(null)}
+              // Personal workouts can re-classify their kind on edit; gym
+              // workouts keep the coach-assigned kind.
+              showKindPicker={!editingWorkout?.communityId}
             />
           )}
         </DialogContent>

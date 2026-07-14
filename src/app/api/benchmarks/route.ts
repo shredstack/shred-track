@@ -586,6 +586,9 @@ export async function POST(req: NextRequest) {
     isPartner,
     partnerCount,
     scoreAggregation,
+    vestRequirement,
+    vestWeightMaleLb,
+    vestWeightFemaleLb,
     parts,
   } = body as {
     name?: string;
@@ -595,6 +598,9 @@ export async function POST(req: NextRequest) {
     isPartner?: boolean;
     partnerCount?: number | string | null;
     scoreAggregation?: string | null;
+    vestRequirement?: VestRequirement;
+    vestWeightMaleLb?: number | string | null;
+    vestWeightFemaleLb?: number | string | null;
     parts?: TemplatePartInput[];
   };
 
@@ -657,6 +663,21 @@ export async function POST(req: NextRequest) {
       { error: "Combined total-reps scoring needs at least two sections" },
       { status: 400 }
     );
+  }
+
+  // Vest validation mirrors POST /api/workouts: a vest in the prescription
+  // (required or optional) needs at least one gendered weight so the score UI
+  // knows what to suggest.
+  if (vestRequirement === "required" || vestRequirement === "optional") {
+    if (vestWeightMaleLb == null && vestWeightFemaleLb == null) {
+      return NextResponse.json(
+        {
+          error:
+            "Vest weight is required when a vest is part of the prescription",
+        },
+        { status: 400 }
+      );
+    }
   }
 
   // Uniqueness on Name alone (case-insensitive via ilike). A benchmark's name
@@ -742,6 +763,9 @@ export async function POST(req: NextRequest) {
       repScheme: firstPart.repScheme ?? null,
       rounds: firstPart.rounds ?? null,
       scoreAggregation: normalizedAggregation,
+      vestRequirement: vestRequirement ?? "none",
+      vestWeightMaleLb: vestWeightMaleLb ?? null,
+      vestWeightFemaleLb: vestWeightFemaleLb ?? null,
       isPartner: !!isPartner,
       partnerCount:
         partnerCount != null && partnerCount !== ""
