@@ -89,6 +89,95 @@ export function pickBestScore(
   }
 }
 
+// ============================================
+// Combined "total reps" scoring (multi-part benchmarks)
+//
+// Some Hero WODs are scored "for total reps" across several back-to-back
+// sections — e.g. Jack's Triangle (2-min max-rep deadlifts → 19-min AMRAP →
+// 2-min max-rep deadlifts). The athlete logs one score per section and the
+// benchmark's headline is the sum. These helpers turn per-part score rows
+// into that single number. Only used when a benchmark's `score_aggregation`
+// is "total_reps"; otherwise parts are scored independently (pickBestScore).
+// ============================================
+
+// Parse the leading integer out of a prescription string ("4", "21-15-9",
+// "max") → 4 / 21 / null. Rep schemes and calorie counts are stored as text
+// so a movement can carry a ladder or a note; for reps-per-round we only need
+// the per-round count, which is the first number.
+function parseLeadingInt(value: string | number | null | undefined): number | null {
+  if (value == null) return null;
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  const match = value.trim().match(/-?\d+/);
+  if (!match) return null;
+  const n = parseInt(match[0], 10);
+  return Number.isFinite(n) ? n : null;
+}
+
+// Reps of prescribed work in ONE round of a part — the multiplier for an
+// AMRAP/EMOM logged as "rounds + remainder". Sums each movement's prescribed
+// reps and calories (calories count as reps in "total reps" scoring, the
+// CrossFit convention). Distance/duration-only movements contribute 0.
+// Calories are gendered; reps aren't — we take the male value, falling back
+// to female, since a "total reps" WOD prescribes the same rep/cal counts to
+// both (only load/height differ).
+export function partRepsPerRound(
+  movements: Array<{
+    prescribedReps?: string | null;
+    prescribedCaloriesMale?: string | number | null;
+    prescribedCaloriesFemale?: string | number | null;
+  }>
+): number {
+  let sum = 0;
+  for (const m of movements) {
+    const reps = parseLeadingInt(m.prescribedReps);
+    if (reps != null) sum += reps;
+    const cals =
+      parseLeadingInt(m.prescribedCaloriesMale) ??
+      parseLeadingInt(m.prescribedCaloriesFemale);
+    if (cals != null) sum += cals;
+  }
+  return sum;
+}
+
+// One part's rep contribution to a combined "total reps" session.
+//   - explicit totalReps wins (single-movement max-rep parts, for_reps, …)
+//   - else rounds * repsPerRound + remainderReps (AMRAP/EMOM logged as R+r)
+//   - else remainderReps (a bare rep count logged in the remainder field)
+//   - else null (this part wasn't scored)
+export function partRepContribution(
+  row: Pick<ScoreRow, "totalReps" | "rounds" | "remainderReps">,
+  repsPerRound: number | null
+): number | null {
+  if (row.totalReps != null) return row.totalReps;
+  if (row.rounds != null) {
+    return row.rounds * (repsPerRound ?? 0) + (row.remainderReps ?? 0);
+  }
+  if (row.remainderReps != null) return row.remainderReps;
+  return null;
+}
+
+// Sum of every part's rep contribution for one benchmark session. Returns
+// null only when no part was scored at all; a partially-logged session still
+// yields a running total (missing parts count as 0) so the athlete sees
+// progress rather than a dash.
+export function combinedTotalReps(
+  parts: Array<{
+    row: Pick<ScoreRow, "totalReps" | "rounds" | "remainderReps">;
+    repsPerRound: number | null;
+  }>
+): number | null {
+  let total = 0;
+  let scoredAny = false;
+  for (const p of parts) {
+    const contribution = partRepContribution(p.row, p.repsPerRound);
+    if (contribution != null) {
+      total += contribution;
+      scoredAny = true;
+    }
+  }
+  return scoredAny ? total : null;
+}
+
 // Format a score row into a short display string suited for the workout type.
 //
 // `scoreType` is the part-level scoring override (athlete-picked-weight

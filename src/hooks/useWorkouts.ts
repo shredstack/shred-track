@@ -170,7 +170,7 @@ interface WireSection {
   partIds: string[];
 }
 
-interface WireWorkout {
+export interface WireWorkout {
   id: string;
   createdBy: string;
   creatorName: string | null;
@@ -309,7 +309,7 @@ function wirePartToDisplay(p: WirePart): WorkoutPartDisplay {
   };
 }
 
-function wireWorkoutToDisplay(w: WireWorkout): WorkoutDisplay {
+export function wireWorkoutToDisplay(w: WireWorkout): WorkoutDisplay {
   return {
     id: w.id,
     title: w.title ?? undefined,

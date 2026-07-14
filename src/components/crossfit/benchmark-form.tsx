@@ -17,6 +17,7 @@ import { builderPartToPayload } from "@/lib/crossfit/builder-payload";
 import type {
   WorkoutBuilderPart,
   WorkoutBuilderMovement,
+  ScoreAggregation,
 } from "@/types/crossfit";
 import { WORKOUT_TYPE_LABELS, WORKOUT_TYPE_COLORS } from "@/types/crossfit";
 import type { CreatePartInput } from "@/hooks/useWorkouts";
@@ -29,6 +30,9 @@ export interface BenchmarkFormData {
   description: string;
   isPartner?: boolean;
   partnerCount?: number;
+  // "total_reps" → all sections sum into one combined score. Null/omitted →
+  // each section is scored + PR'd on its own (the default).
+  scoreAggregation?: ScoreAggregation | null;
   parts: CreatePartInput[];
 }
 
@@ -187,11 +191,17 @@ export function BenchmarkForm({
   const [description, setDescription] = useState("");
   const [isPartner, setIsPartner] = useState(false);
   const [partnerCount, setPartnerCount] = useState("");
+  const [combineScore, setCombineScore] = useState(false);
   const [parts, setParts] = useState<WorkoutBuilderPart[]>(() => [emptyPart()]);
 
   const handlePartsChange = useCallback((next: WorkoutBuilderPart[]) => {
     setParts(next);
   }, []);
+
+  // Combined scoring only means something across multiple sections. Once the
+  // benchmark drops back to a single part, force the toggle off so we never
+  // persist "total_reps" on a one-section WOD.
+  const canCombineScore = parts.length >= 2;
 
   const canReview = useMemo(
     () =>
@@ -212,9 +222,11 @@ export function BenchmarkForm({
       isPartner,
       partnerCount:
         isPartner && partnerCount ? parseInt(partnerCount, 10) : undefined,
+      scoreAggregation:
+        combineScore && partsPayload.length >= 2 ? "total_reps" : null,
       parts: partsPayload,
     });
-  }, [name, description, parts, isPartner, partnerCount, onSave]);
+  }, [name, description, parts, isPartner, partnerCount, combineScore, onSave]);
 
   return (
     <div className="space-y-4">
@@ -276,6 +288,27 @@ export function BenchmarkForm({
             onPartsChange={handlePartsChange}
             showRepScheme
           />
+
+          {canCombineScore && (
+            <label className="flex cursor-pointer items-start gap-2 rounded-md border border-border/50 bg-muted/20 p-3">
+              <input
+                type="checkbox"
+                className="mt-0.5 size-4 shrink-0 accent-primary"
+                checked={combineScore}
+                onChange={(e) => setCombineScore(e.target.checked)}
+              />
+              <span className="space-y-0.5">
+                <span className="block text-sm font-medium">
+                  Score as one combined total
+                </span>
+                <span className="block text-xs text-muted-foreground">
+                  Sum every section into a single &ldquo;total reps&rdquo;
+                  score (e.g. Hero WODs scored for total reps). Athletes still
+                  log each section; the benchmark PR is the combined total.
+                </span>
+              </span>
+            </label>
+          )}
 
           <PartnerWorkoutToggle
             isPartner={isPartner}
