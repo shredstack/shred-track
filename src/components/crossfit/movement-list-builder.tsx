@@ -21,6 +21,7 @@ import {
   Plus,
   X,
   GripVertical,
+  AlertTriangle,
 } from "lucide-react";
 import {
   DndContext,
@@ -53,6 +54,7 @@ import {
   parseRepScheme,
   canPromoteSequenceToLadder,
 } from "@/lib/crossfit/rep-scheme-parser";
+import { resolveSchemeMetric } from "@/lib/crossfit/scheme-routing";
 import {
   MOVEMENT_METRIC_TYPES,
 } from "@/types/crossfit";
@@ -318,14 +320,58 @@ export function MovementListBuilder({
     (mov: WorkoutBuilderMovement): WorkoutBuilderMovement => {
       const shared = partRepScheme?.trim();
       if (!shared) return mov;
+
+      // Route the shared scheme into the metric this movement is actually
+      // scored in. A 21-15-9 part means 21-15-9 reps for a thruster but
+      // 21-15-9 calories for a rower and 21-15-9 meters for a run.
+      const schemeMetric = resolveSchemeMetric(
+        resolveSupportedMetricTypes(mov, movementLibrary)
+      );
+      // Duration-only movements (Rest, Plank) can't take a count scheme —
+      // leave them untouched; the card surfaces this as a likely mistake.
+      if (!schemeMetric) return mov;
+
+      const promoteSequenceToLadder = !!partPromoteSequenceToLadder;
+
+      if (schemeMetric === "calories") {
+        if (
+          mov.prescribedCaloriesMale?.trim() ||
+          mov.prescribedCaloriesFemale?.trim()
+        ) {
+          return mov;
+        }
+        return {
+          ...mov,
+          prescribedCaloriesMale: shared,
+          prescribedCaloriesFemale: shared,
+          promoteSequenceToLadder,
+        };
+      }
+
+      if (schemeMetric === "distance") {
+        if (
+          mov.prescribedDistanceMale?.trim() ||
+          mov.prescribedDistanceFemale?.trim()
+        ) {
+          return mov;
+        }
+        return {
+          ...mov,
+          prescribedDistanceMale: shared,
+          prescribedDistanceFemale: shared,
+          promoteSequenceToLadder,
+        };
+      }
+
+      // reps
       if (mov.prescribedReps && mov.prescribedReps.trim()) return mov;
       return {
         ...mov,
         prescribedReps: shared,
-        promoteSequenceToLadder: !!partPromoteSequenceToLadder,
+        promoteSequenceToLadder,
       };
     },
-    [partRepScheme, partPromoteSequenceToLadder]
+    [partRepScheme, partPromoteSequenceToLadder, movementLibrary]
   );
 
   // Adding a movement is section-aware: the new movement gets the right
@@ -988,6 +1034,64 @@ function MovementCard({
   const supportedMetricTypes = resolveSupportedMetricTypes(mov, movementLibrary);
   const useLegacyBranches = rxFields.length === 0;
 
+  // Where this movement's shared part scheme lands (reps / calories /
+  // distance), or null when the movement can't take a count scheme at all.
+  const sharedScheme = partRepScheme?.trim() ?? "";
+  const schemeMetric = resolveSchemeMetric(supportedMetricTypes);
+  // The part prescribes a count scheme but this movement is scored only by
+  // time/hold — the scheme has nowhere sensible to go, so flag it.
+  const schemeIsMistake = !!sharedScheme && schemeMetric === null;
+
+  // Renders the "Inherits part scheme" chip (with an Override link) in place
+  // of the calorie/distance inputs when the movement is carrying the part's
+  // shared scheme verbatim — mirrors the reps inheritance UX so a rower in a
+  // 21-15-9 doesn't show a second editable box the user must reconcile.
+  const renderMetricInputs = (kind: "calories" | "distance") => {
+    const maleVal =
+      kind === "calories"
+        ? mov.prescribedCaloriesMale
+        : mov.prescribedDistanceMale;
+    const isInheriting =
+      !!sharedScheme &&
+      schemeMetric === kind &&
+      maleVal.trim() === sharedScheme &&
+      !isOverrideOpen;
+    if (isInheriting) {
+      return (
+        <div className="space-y-1">
+          <Label className="text-xs text-muted-foreground">
+            {kind === "calories" ? "Calories" : "Distance"}
+          </Label>
+          <p className="flex items-center gap-1 text-[11px] text-muted-foreground">
+            <Check className="size-3 text-emerald-400" />
+            Inherits part scheme:{" "}
+            <span className="font-medium text-foreground/80">
+              {sharedScheme} {kind === "calories" ? "cal" : "m"}
+            </span>
+          </p>
+          <button
+            type="button"
+            onClick={() => onOpenOverride(mov.tempId)}
+            className="inline-flex items-center gap-1 text-[11px] text-primary/80 hover:text-primary"
+          >
+            Override {kind === "calories" ? "calories" : "distance"}
+          </button>
+        </div>
+      );
+    }
+    return kind === "calories" ? (
+      <CaloriesInputs
+        movement={mov}
+        onUpdate={(updates) => onUpdate(mov.tempId, updates)}
+      />
+    ) : (
+      <DistanceInputs
+        movement={mov}
+        onUpdate={(updates) => onUpdate(mov.tempId, updates)}
+      />
+    );
+  };
+
   return (
     <div className="rounded-lg border border-border/50 bg-muted/30 p-3 space-y-2">
       {/* Header row */}
@@ -1076,11 +1180,29 @@ function MovementCard({
         </div>
       )}
 
-      {/* Reps — visible for everything except duration-typed movements
-          (Rest, Plank, etc.). For_load uses the per-movement rep scheme
-          (e.g. "10-10-7-7-3-3-3" for a deadlift wave). Suppressed entirely
-          when isMaxReps is on (the count comes from score-entry, per
-          round).
+      {/* Part-scheme mistake: the part prescribes a count scheme (e.g.
+          21-15-9) but this movement is scored only by time/hold, so the
+          scheme has nowhere to go. Flag it rather than silently dropping it. */}
+      {schemeIsMistake && (
+        <p className="flex items-start gap-1 text-[11px] text-amber-400">
+          <AlertTriangle className="mt-px size-3 shrink-0" />
+          <span>
+            The part uses a {sharedScheme} scheme, but {mov.movementName} isn&apos;t
+            scored in reps, calories, or distance — the scheme won&apos;t apply
+            here.
+          </span>
+        </p>
+      )}
+
+      {/* Reps — only shown when this movement is actually scored by reps
+          (or weight, whose scheme is reps-per-set). Calorie- and distance-
+          scored movements (rowers, bikes, runs) take the count scheme in
+          their own metric below, and duration-typed movements (Rest, Plank)
+          take no count at all — for all of those the reps box is suppressed
+          so the user never sees a stray empty reps input on a movement that
+          can't use it. For_load uses the per-movement rep scheme (e.g.
+          "10-10-7-7-3-3-3" for a deadlift wave). Suppressed when isMaxReps
+          is on (the count comes from score-entry, per round).
 
           When the movement is inheriting the part's shared rep scheme,
           hide the per-movement field by default to eliminate the
@@ -1089,8 +1211,7 @@ function MovementCard({
           scheme (e.g. wall-balls 21-15-9 vs. max-cal bike). The Add
           time cap link still shows so users don't have to override
           reps just to add a per-movement cap. */}
-      {mov.metricType !== "duration" && !mov.isMaxReps && (() => {
-        const sharedScheme = partRepScheme?.trim() ?? "";
+      {schemeMetric === "reps" && !mov.isMaxReps && (() => {
         const isInheriting =
           !!sharedScheme && mov.prescribedReps.trim() === sharedScheme;
         const hasTimeCap =
@@ -1247,18 +1368,8 @@ function MovementCard({
               onUpdate={(updates) => onUpdate(mov.tempId, updates)}
             />
           )}
-          {rxFields.includes("calories") && (
-            <CaloriesInputs
-              movement={mov}
-              onUpdate={(updates) => onUpdate(mov.tempId, updates)}
-            />
-          )}
-          {rxFields.includes("distance") && (
-            <DistanceInputs
-              movement={mov}
-              onUpdate={(updates) => onUpdate(mov.tempId, updates)}
-            />
-          )}
+          {rxFields.includes("calories") && renderMetricInputs("calories")}
+          {rxFields.includes("distance") && renderMetricInputs("distance")}
           {rxFields.includes("duration") && (
             <DurationFields
               movement={mov}
@@ -1293,19 +1404,9 @@ function MovementCard({
             />
           )}
 
-          {mov.metricType === "calories" && (
-            <CaloriesInputs
-              movement={mov}
-              onUpdate={(updates) => onUpdate(mov.tempId, updates)}
-            />
-          )}
+          {mov.metricType === "calories" && renderMetricInputs("calories")}
 
-          {mov.metricType === "distance" && (
-            <DistanceInputs
-              movement={mov}
-              onUpdate={(updates) => onUpdate(mov.tempId, updates)}
-            />
-          )}
+          {mov.metricType === "distance" && renderMetricInputs("distance")}
 
           {isLegacyRestMovement(mov) ? (
             <RestDurationField

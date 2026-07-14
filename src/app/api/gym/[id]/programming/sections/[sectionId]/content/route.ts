@@ -21,7 +21,7 @@
 // sessions (warm-up, stretching) keep their body-only shape.
 
 import { NextRequest, NextResponse } from "next/server";
-import { asc, eq, inArray } from "drizzle-orm";
+import { asc, eq, getTableColumns, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import {
   crossfitWorkoutBlocks,
@@ -109,46 +109,14 @@ export async function GET(
     : [];
   const movementRows = partIds.length
     ? await db
+        // getTableColumns() selects every movement column, so a new Smart
+        // Builder field can't drop out of the builder-rehydration payload.
+        // The workoutPartId/workoutBlockId aliases preserve this endpoint's
+        // wire contract; the canonical FK columns also present are ignored.
         .select({
-          id: crossfitWorkoutMovements.id,
+          ...getTableColumns(crossfitWorkoutMovements),
           workoutPartId: crossfitWorkoutMovements.crossfitWorkoutPartId,
           workoutBlockId: crossfitWorkoutMovements.crossfitWorkoutBlockId,
-          movementId: crossfitWorkoutMovements.movementId,
-          orderIndex: crossfitWorkoutMovements.orderIndex,
-          prescribedReps: crossfitWorkoutMovements.prescribedReps,
-          prescribedWeightMale: crossfitWorkoutMovements.prescribedWeightMale,
-          prescribedWeightFemale:
-            crossfitWorkoutMovements.prescribedWeightFemale,
-          prescribedCaloriesMale:
-            crossfitWorkoutMovements.prescribedCaloriesMale,
-          prescribedCaloriesFemale:
-            crossfitWorkoutMovements.prescribedCaloriesFemale,
-          prescribedDistanceMale:
-            crossfitWorkoutMovements.prescribedDistanceMale,
-          prescribedDistanceFemale:
-            crossfitWorkoutMovements.prescribedDistanceFemale,
-          prescribedDurationSecondsMale:
-            crossfitWorkoutMovements.prescribedDurationSecondsMale,
-          prescribedDurationSecondsFemale:
-            crossfitWorkoutMovements.prescribedDurationSecondsFemale,
-          prescribedHeightInches:
-            crossfitWorkoutMovements.prescribedHeightInches,
-          prescribedHeightInchesMale:
-            crossfitWorkoutMovements.prescribedHeightInchesMale,
-          prescribedHeightInchesFemale:
-            crossfitWorkoutMovements.prescribedHeightInchesFemale,
-          prescribedWeightMaleBwMultiplier:
-            crossfitWorkoutMovements.prescribedWeightMaleBwMultiplier,
-          prescribedWeightFemaleBwMultiplier:
-            crossfitWorkoutMovements.prescribedWeightFemaleBwMultiplier,
-          tempo: crossfitWorkoutMovements.tempo,
-          isMaxReps: crossfitWorkoutMovements.isMaxReps,
-          captureDurationPerRound:
-            crossfitWorkoutMovements.captureDurationPerRound,
-          isSideCadence: crossfitWorkoutMovements.isSideCadence,
-          equipmentCount: crossfitWorkoutMovements.equipmentCount,
-          rxStandard: crossfitWorkoutMovements.rxStandard,
-          notes: crossfitWorkoutMovements.notes,
           movementName: movements.canonicalName,
           category: movements.category,
           isWeighted: movements.isWeighted,

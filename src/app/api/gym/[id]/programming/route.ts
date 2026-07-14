@@ -24,6 +24,7 @@ import {
 } from "@/db/schema";
 import { getSessionUser } from "@/lib/session";
 import { canManageGym } from "@/lib/authz/community";
+import { crossfitMovementColumns } from "@/lib/crossfit/template-reader";
 
 function isIsoDate(s: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(s);
@@ -152,42 +153,7 @@ export async function GET(
   const partIds = partRows.map((p) => p.id);
   const movementRows = partIds.length
     ? await db
-        .select({
-          id: crossfitWorkoutMovements.id,
-          crossfitWorkoutPartId: crossfitWorkoutMovements.crossfitWorkoutPartId,
-          crossfitWorkoutBlockId: crossfitWorkoutMovements.crossfitWorkoutBlockId,
-          orderIndex: crossfitWorkoutMovements.orderIndex,
-          prescribedReps: crossfitWorkoutMovements.prescribedReps,
-          prescribedWeightMale: crossfitWorkoutMovements.prescribedWeightMale,
-          prescribedWeightFemale: crossfitWorkoutMovements.prescribedWeightFemale,
-          prescribedCaloriesMale: crossfitWorkoutMovements.prescribedCaloriesMale,
-          prescribedCaloriesFemale:
-            crossfitWorkoutMovements.prescribedCaloriesFemale,
-          prescribedDistanceMale: crossfitWorkoutMovements.prescribedDistanceMale,
-          prescribedDistanceFemale: crossfitWorkoutMovements.prescribedDistanceFemale,
-          prescribedDurationSecondsMale:
-            crossfitWorkoutMovements.prescribedDurationSecondsMale,
-          prescribedDurationSecondsFemale:
-            crossfitWorkoutMovements.prescribedDurationSecondsFemale,
-          prescribedHeightInches: crossfitWorkoutMovements.prescribedHeightInches,
-          prescribedHeightInchesMale:
-            crossfitWorkoutMovements.prescribedHeightInchesMale,
-          prescribedHeightInchesFemale:
-            crossfitWorkoutMovements.prescribedHeightInchesFemale,
-          prescribedWeightMaleBwMultiplier:
-            crossfitWorkoutMovements.prescribedWeightMaleBwMultiplier,
-          prescribedWeightFemaleBwMultiplier:
-            crossfitWorkoutMovements.prescribedWeightFemaleBwMultiplier,
-          prescribedWeightPct: crossfitWorkoutMovements.prescribedWeightPct,
-          tempo: crossfitWorkoutMovements.tempo,
-          isMaxReps: crossfitWorkoutMovements.isMaxReps,
-          captureDurationPerRound:
-            crossfitWorkoutMovements.captureDurationPerRound,
-          isSideCadence: crossfitWorkoutMovements.isSideCadence,
-          equipmentCount: crossfitWorkoutMovements.equipmentCount,
-          movementName: movements.canonicalName,
-          metricType: movements.metricType,
-        })
+        .select(crossfitMovementColumns)
         .from(crossfitWorkoutMovements)
         .innerJoin(movements, eq(movements.id, crossfitWorkoutMovements.movementId))
         .where(inArray(crossfitWorkoutMovements.crossfitWorkoutPartId, partIds))

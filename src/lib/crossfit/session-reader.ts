@@ -47,6 +47,7 @@ import {
   workoutSessions,
 } from "@/db/schema";
 import { normalizeSetEntries } from "@/lib/crossfit/set-entries";
+import { crossfitMovementColumns } from "@/lib/crossfit/template-reader";
 import type {
   PerAthleteResult,
   VestRequirement,
@@ -204,56 +205,7 @@ export async function readSessionWorkouts(
 
   const movementRows = partIds.length
     ? await db
-        .select({
-          id: crossfitWorkoutMovements.id,
-          crossfitWorkoutId: crossfitWorkoutMovements.crossfitWorkoutId,
-          crossfitWorkoutPartId:
-            crossfitWorkoutMovements.crossfitWorkoutPartId,
-          crossfitWorkoutBlockId:
-            crossfitWorkoutMovements.crossfitWorkoutBlockId,
-          movementId: crossfitWorkoutMovements.movementId,
-          orderIndex: crossfitWorkoutMovements.orderIndex,
-          prescribedReps: crossfitWorkoutMovements.prescribedReps,
-          prescribedWeightMale: crossfitWorkoutMovements.prescribedWeightMale,
-          prescribedWeightFemale: crossfitWorkoutMovements.prescribedWeightFemale,
-          prescribedCaloriesMale: crossfitWorkoutMovements.prescribedCaloriesMale,
-          prescribedCaloriesFemale:
-            crossfitWorkoutMovements.prescribedCaloriesFemale,
-          prescribedDistanceMale: crossfitWorkoutMovements.prescribedDistanceMale,
-          prescribedDistanceFemale:
-            crossfitWorkoutMovements.prescribedDistanceFemale,
-          prescribedDurationSecondsMale:
-            crossfitWorkoutMovements.prescribedDurationSecondsMale,
-          prescribedDurationSecondsFemale:
-            crossfitWorkoutMovements.prescribedDurationSecondsFemale,
-          prescribedHeightInches: crossfitWorkoutMovements.prescribedHeightInches,
-          prescribedHeightInchesMale:
-            crossfitWorkoutMovements.prescribedHeightInchesMale,
-          prescribedHeightInchesFemale:
-            crossfitWorkoutMovements.prescribedHeightInchesFemale,
-          prescribedWeightMaleBwMultiplier:
-            crossfitWorkoutMovements.prescribedWeightMaleBwMultiplier,
-          prescribedWeightFemaleBwMultiplier:
-            crossfitWorkoutMovements.prescribedWeightFemaleBwMultiplier,
-          prescribedWeightPct: crossfitWorkoutMovements.prescribedWeightPct,
-          prescribedWeightPctSourcePartId:
-            crossfitWorkoutMovements.prescribedWeightPctSourcePartId,
-          tempo: crossfitWorkoutMovements.tempo,
-          isMaxReps: crossfitWorkoutMovements.isMaxReps,
-          captureDurationPerRound:
-            crossfitWorkoutMovements.captureDurationPerRound,
-          isSideCadence: crossfitWorkoutMovements.isSideCadence,
-          slotIndex: crossfitWorkoutMovements.slotIndex,
-          repSchemeParsed: crossfitWorkoutMovements.repSchemeParsed,
-          equipmentCount: crossfitWorkoutMovements.equipmentCount,
-          rxStandard: crossfitWorkoutMovements.rxStandard,
-          notes: crossfitWorkoutMovements.notes,
-          weightSource: crossfitWorkoutMovements.weightSource,
-          movementName: movements.canonicalName,
-          movementCategory: movements.category,
-          isWeighted: movements.isWeighted,
-          metricType: movements.metricType,
-        })
+        .select(crossfitMovementColumns)
         .from(crossfitWorkoutMovements)
         .innerJoin(movements, eq(movements.id, crossfitWorkoutMovements.movementId))
         .where(inArray(crossfitWorkoutMovements.crossfitWorkoutPartId, partIds))
@@ -490,7 +442,7 @@ export async function readSessionWorkouts(
             id: m.id,
             movementId: m.movementId,
             movementName: m.movementName,
-            category: m.movementCategory,
+            category: m.category,
             isWeighted: m.isWeighted,
             metricType: m.metricType,
             orderIndex: m.orderIndex,
