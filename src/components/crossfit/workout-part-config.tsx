@@ -17,6 +17,10 @@ import {
   parseRepScheme,
   canPromoteSequenceToLadder,
 } from "@/lib/crossfit/rep-scheme-parser";
+import {
+  isInheritingScheme,
+  withSchemeApplied,
+} from "@/lib/crossfit/scheme-routing";
 import type {
   PartnerWorkMode,
   RoundScoreAggregation,
@@ -684,8 +688,13 @@ function PartRepSchemeField({
   const promotable = !!(parsed && canPromoteSequenceToLadder(parsed));
   const promote = !!part.promoteSequenceToLadder;
 
+  // Inheriting = the movement is carrying the part's scheme (or nothing) in
+  // whichever field its metric routes to — reps for a thruster, calories for
+  // a rower, meters for a run. Keeps the "type the scheme after adding
+  // movements" flow consistent with the add-time routing in
+  // movement-list-builder.
   const isInheriting = (m: WorkoutBuilderMovement, scheme: string) =>
-    !m.prescribedReps?.trim() || m.prescribedReps === scheme;
+    isInheritingScheme(m, scheme);
 
   // Mirror RepSchemeField: if the input becomes un-promotable (e.g. user
   // edits "3-6-9-12-15" to "3-6-7"), clear the saved intent so the form
@@ -727,7 +736,7 @@ function PartRepSchemeField({
           onChange({ repScheme: next });
           if (next.trim()) {
             const updated = part.movements.map((m) =>
-              isInheriting(m, prev) ? { ...m, prescribedReps: next } : m
+              isInheriting(m, prev) ? withSchemeApplied(m, next) : m
             );
             if (updated.some((m, i) => m !== part.movements[i])) {
               onMovementsChange(updated);
@@ -758,8 +767,7 @@ function PartRepSchemeField({
               const updated = part.movements.map((m) => {
                 if (next) {
                   return {
-                    ...m,
-                    prescribedReps: part.repScheme,
+                    ...withSchemeApplied(m, part.repScheme),
                     promoteSequenceToLadder: true,
                   };
                 }
