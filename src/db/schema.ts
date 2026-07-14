@@ -1155,6 +1155,12 @@ export const crossfitWorkouts = pgTable(
     amrapDurationSeconds: integer("amrap_duration_seconds"),
     repScheme: text("rep_scheme"),
     rounds: integer("rounds"),
+    // How to combine a multi-part benchmark's per-part scores into a single
+    // headline number. Null = no combination (each part is scored + PR'd on
+    // its own, the historical default). "total_reps" = sum every part's
+    // rep-equivalent into one "N reps" score (e.g. Hero WODs scored "for
+    // total reps" like Jack's Triangle: three AMRAPs summed).
+    scoreAggregation: text("score_aggregation"),
     vestRequirement: text("vest_requirement").default("none").notNull(),
     vestWeightMaleLb: numeric("vest_weight_male_lb"),
     vestWeightFemaleLb: numeric("vest_weight_female_lb"),
@@ -1182,6 +1188,13 @@ export const crossfitWorkouts = pgTable(
     uniqueIndex("crossfit_workouts_community_fp_unique")
       .on(table.communityId, table.contentFingerprint, table.isBenchmark)
       .where(sql`community_id is not null`),
+    // One system benchmark per name (case-insensitive). System rows have both
+    // scope FKs null, so the fingerprint indexes above don't apply to them —
+    // this is their uniqueness guard. See migration
+    // 20260714185300_dedupe_system_benchmarks_and_unique_name.sql.
+    uniqueIndex("crossfit_workouts_system_name_unique")
+      .on(sql`lower(title)`)
+      .where(sql`is_system and is_benchmark`),
     index("crossfit_workouts_benchmark_idx")
       .on(table.isBenchmark)
       .where(sql`is_benchmark = true`),
@@ -1388,6 +1401,16 @@ export const workoutSessions = pgTable(
     index("workout_sessions_day_order_idx")
       .on(table.communityId, table.workoutDate, table.position)
       .where(sql`community_id is not null`),
+    // One session per (owner scope, date, template). Backstops the app-level
+    // findExistingSession guard against the POST /api/workouts double-submit
+    // race that produced duplicate cards. Scope column differs (personal keys
+    // on user_id, gym on community_id) and only one is ever set.
+    uniqueIndex("workout_sessions_user_template_date_unique")
+      .on(table.userId, table.workoutDate, table.crossfitWorkoutId)
+      .where(sql`user_id is not null and crossfit_workout_id is not null`),
+    uniqueIndex("workout_sessions_community_template_date_unique")
+      .on(table.communityId, table.workoutDate, table.crossfitWorkoutId)
+      .where(sql`community_id is not null and crossfit_workout_id is not null`),
     index("workout_sessions_programming_release_idx")
       .on(table.programmingReleaseId)
       .where(sql`programming_release_id is not null`),

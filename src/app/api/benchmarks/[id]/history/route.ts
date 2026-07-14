@@ -22,7 +22,12 @@ import {
 } from "@/db/schema";
 import { and, asc, desc, eq } from "drizzle-orm";
 import { getSessionUser } from "@/lib/session";
-import { pickBestScore, type ScoreRow } from "@/lib/crossfit/benchmark-stats";
+import {
+  pickBestScore,
+  partRepsPerRound,
+  combinedTotalReps,
+  type ScoreRow,
+} from "@/lib/crossfit/benchmark-stats";
 import {
   classifyRepMaxSets,
   REP_MAX_TARGETS,
@@ -51,6 +56,7 @@ export async function GET(
       id: crossfitWorkouts.id,
       name: crossfitWorkouts.title,
       workoutType: crossfitWorkouts.workoutType,
+      scoreAggregation: crossfitWorkouts.scoreAggregation,
       weightliftingMovementId: crossfitWorkouts.weightliftingMovementId,
     })
     .from(crossfitWorkouts)
@@ -93,11 +99,41 @@ export async function GET(
     workoutType: p.workoutType as WorkoutType,
   }));
 
+  // Combined "total reps" benchmarks roll every part's score into one number.
+  // To expand an AMRAP/EMOM "rounds + remainder" score we need each part's
+  // reps-per-round (sum of its movements' prescribed reps + calories); a
+  // max-rep or for_reps part contributes its totalReps directly. Precompute
+  // reps-per-round once per part, keyed by part id.
+  const isCombined = bw.scoreAggregation === "total_reps";
+  const repsPerRoundByPart = new Map<string, number>();
+  if (isCombined && partRows.length > 0) {
+    const movementRows = await db
+      .select({
+        partId: crossfitWorkoutMovements.crossfitWorkoutPartId,
+        prescribedReps: crossfitWorkoutMovements.prescribedReps,
+        prescribedCaloriesMale: crossfitWorkoutMovements.prescribedCaloriesMale,
+        prescribedCaloriesFemale:
+          crossfitWorkoutMovements.prescribedCaloriesFemale,
+      })
+      .from(crossfitWorkoutMovements)
+      .where(eq(crossfitWorkoutMovements.crossfitWorkoutId, id));
+    const movementsByPart = new Map<string, typeof movementRows>();
+    for (const m of movementRows) {
+      const list = movementsByPart.get(m.partId) ?? [];
+      list.push(m);
+      movementsByPart.set(m.partId, list);
+    }
+    for (const [partId, movs] of movementsByPart) {
+      repsPerRoundByPart.set(partId, partRepsPerRound(movs));
+    }
+  }
+
   const rows = await db
     .select({
       scoreId: scores.id,
       sessionId: scores.workoutSessionId,
       workoutDate: workoutSessions.workoutDate,
+      source: workoutSessions.source,
       division: scores.division,
       timeSeconds: scores.timeSeconds,
       rounds: scores.rounds,
@@ -184,6 +220,7 @@ export async function GET(
       notes: r.notes,
       createdAt: r.createdAt.toISOString(),
       isPR: partAttemptIsPR.get(r.scoreId) ?? false,
+      source: r.source,
     };
     const existing = sessionMap.get(r.sessionId);
     if (existing) {
@@ -197,6 +234,9 @@ export async function GET(
         createdAt: r.createdAt.toISOString(),
         partAttempts: [partAttempt],
         isPR: partAttempt.isPR,
+        source: r.source,
+        combinedReps: null,
+        combinedIsPR: false,
       });
     }
   }
@@ -208,10 +248,39 @@ export async function GET(
     ),
   }));
 
+  // For combined benchmarks, fold each session's part scores into a single
+  // rep total and flag the best one as the combined PR. Sessions are ordered
+  // newest-first; using >= on the running max lets the *oldest* session among
+  // ties win, matching per-attempt PR convention (first time you hit it).
+  if (isCombined) {
+    let bestCombined = -Infinity;
+    let bestSessionId: string | null = null;
+    for (const s of sessions) {
+      s.combinedReps = combinedTotalReps(
+        s.partAttempts.map((pa) => ({
+          row: {
+            totalReps: pa.totalReps,
+            rounds: pa.rounds,
+            remainderReps: pa.remainderReps,
+          },
+          repsPerRound: repsPerRoundByPart.get(pa.partId) ?? null,
+        }))
+      );
+      if (s.combinedReps != null && s.combinedReps >= bestCombined) {
+        bestCombined = s.combinedReps;
+        bestSessionId = s.sessionId;
+      }
+    }
+    for (const s of sessions) {
+      s.combinedIsPR = s.sessionId === bestSessionId;
+    }
+  }
+
   return NextResponse.json({
     benchmarkId: bw.id,
     benchmarkName: bw.name,
     workoutType: bw.workoutType,
+    scoreAggregation: bw.scoreAggregation ?? null,
     parts,
     sessions,
   });
@@ -234,6 +303,7 @@ async function weightliftingHistory(
       scoreId: scores.id,
       sessionId: scores.workoutSessionId,
       workoutDate: workoutSessions.workoutDate,
+      source: workoutSessions.source,
       division: scores.division,
       timeSeconds: scores.timeSeconds,
       rounds: scores.rounds,
@@ -311,6 +381,7 @@ async function weightliftingHistory(
         notes: r.notes,
         createdAt: r.createdAt.toISOString(),
         isPR: false,
+        source: r.source,
       });
       buckets.set(target, list);
     }

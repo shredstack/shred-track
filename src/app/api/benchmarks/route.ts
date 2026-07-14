@@ -30,6 +30,7 @@ import { pickBestScore, type ScoreRow } from "@/lib/crossfit/benchmark-stats";
 import type {
   RepMaxTarget,
   RepMaxStat,
+  ScoreAggregation,
   VestRequirement,
   WorkoutType,
 } from "@/types/crossfit";
@@ -496,6 +497,7 @@ export async function GET(req: NextRequest) {
       timeCapSeconds: bw.timeCapSeconds,
       amrapDurationSeconds: bw.amrapDurationSeconds,
       repScheme: bw.repScheme,
+      scoreAggregation: bw.scoreAggregation as ScoreAggregation | null,
       isSystem: bw.isSystem,
       createdBy: bw.createdBy,
       communityId: bw.communityId,
@@ -583,6 +585,10 @@ export async function POST(req: NextRequest) {
     communityId,
     isPartner,
     partnerCount,
+    scoreAggregation,
+    vestRequirement,
+    vestWeightMaleLb,
+    vestWeightFemaleLb,
     parts,
   } = body as {
     name?: string;
@@ -591,6 +597,10 @@ export async function POST(req: NextRequest) {
     communityId?: string | null;
     isPartner?: boolean;
     partnerCount?: number | string | null;
+    scoreAggregation?: string | null;
+    vestRequirement?: VestRequirement;
+    vestWeightMaleLb?: number | string | null;
+    vestWeightFemaleLb?: number | string | null;
     parts?: TemplatePartInput[];
   };
 
@@ -636,19 +646,53 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // Uniqueness checks on Name + Type (system + own). A benchmark is identified
-  // by its name and workout type, so e.g. "JT" / for_time can't be created
-  // twice, while a same-named benchmark of a different type is allowed. Name
-  // matching is case-insensitive (ilike) to stay consistent with the admin
-  // routes — "JT" and "jt" are treated as the same benchmark.
-  const benchmarkType = parts[0].workoutType;
+  // Score aggregation is optional; only "total_reps" is supported today.
+  // "total_reps" needs at least two rep-scored parts to be meaningful.
+  const normalizedAggregation =
+    scoreAggregation != null && scoreAggregation !== ""
+      ? scoreAggregation
+      : null;
+  if (normalizedAggregation != null && normalizedAggregation !== "total_reps") {
+    return NextResponse.json(
+      { error: "Invalid score aggregation" },
+      { status: 400 }
+    );
+  }
+  if (normalizedAggregation === "total_reps" && parts.length < 2) {
+    return NextResponse.json(
+      { error: "Combined total-reps scoring needs at least two sections" },
+      { status: 400 }
+    );
+  }
+
+  // Vest validation mirrors POST /api/workouts: a vest in the prescription
+  // (required or optional) needs at least one gendered weight so the score UI
+  // knows what to suggest.
+  if (vestRequirement === "required" || vestRequirement === "optional") {
+    if (vestWeightMaleLb == null && vestWeightFemaleLb == null) {
+      return NextResponse.json(
+        {
+          error:
+            "Vest weight is required when a vest is part of the prescription",
+        },
+        { status: 400 }
+      );
+    }
+  }
+
+  // Uniqueness on Name alone (case-insensitive via ilike). A benchmark's name
+  // is its identity — "Cindy" is Cindy regardless of how the parts are typed —
+  // so two benchmarks can never share a name within the same scope. We check
+  // three scopes: the shared system library (always), plus either the target
+  // community or the user's own custom library, matching exactly the set the
+  // creator can already see. The partial unique indexes on crossfit_workouts
+  // are the DB backstop; this check produces the friendly 409.
   const systemConflict = await db
     .select({ id: crossfitWorkouts.id })
     .from(crossfitWorkouts)
     .where(
       and(
         ilike(crossfitWorkouts.title, trimmedName),
-        eq(crossfitWorkouts.workoutType, benchmarkType),
         eq(crossfitWorkouts.isSystem, true),
         eq(crossfitWorkouts.isBenchmark, true)
       )
@@ -656,12 +700,30 @@ export async function POST(req: NextRequest) {
     .limit(1);
   if (systemConflict.length > 0) {
     return NextResponse.json(
-      { error: "A system benchmark with this name and type already exists" },
+      { error: "A benchmark with this name already exists" },
       { status: 409 }
     );
   }
 
-  if (!communityId) {
+  if (communityId) {
+    const communityConflict = await db
+      .select({ id: crossfitWorkouts.id })
+      .from(crossfitWorkouts)
+      .where(
+        and(
+          eq(crossfitWorkouts.communityId, communityId),
+          ilike(crossfitWorkouts.title, trimmedName),
+          eq(crossfitWorkouts.isBenchmark, true)
+        )
+      )
+      .limit(1);
+    if (communityConflict.length > 0) {
+      return NextResponse.json(
+        { error: "This community already has a benchmark with this name" },
+        { status: 409 }
+      );
+    }
+  } else {
     const userConflict = await db
       .select({ id: crossfitWorkouts.id })
       .from(crossfitWorkouts)
@@ -669,7 +731,6 @@ export async function POST(req: NextRequest) {
         and(
           eq(crossfitWorkouts.createdBy, user.id),
           ilike(crossfitWorkouts.title, trimmedName),
-          eq(crossfitWorkouts.workoutType, benchmarkType),
           eq(crossfitWorkouts.isSystem, false),
           eq(crossfitWorkouts.isBenchmark, true)
         )
@@ -677,7 +738,7 @@ export async function POST(req: NextRequest) {
       .limit(1);
     if (userConflict.length > 0) {
       return NextResponse.json(
-        { error: "You already have a benchmark with this name and type" },
+        { error: "You already have a benchmark with this name" },
         { status: 409 }
       );
     }
@@ -701,6 +762,10 @@ export async function POST(req: NextRequest) {
       amrapDurationSeconds: firstPart.amrapDurationSeconds ?? null,
       repScheme: firstPart.repScheme ?? null,
       rounds: firstPart.rounds ?? null,
+      scoreAggregation: normalizedAggregation,
+      vestRequirement: vestRequirement ?? "none",
+      vestWeightMaleLb: vestWeightMaleLb ?? null,
+      vestWeightFemaleLb: vestWeightFemaleLb ?? null,
       isPartner: !!isPartner,
       partnerCount:
         partnerCount != null && partnerCount !== ""

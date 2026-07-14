@@ -108,6 +108,14 @@ export const ROUND_SCORE_AGGREGATION_LABELS: Record<
   average: "Avg Round",
 };
 
+// Benchmark-level score combination. Unlike RoundScoreAggregation (which
+// aggregates rounds *within* one timed_rounds part), this rolls up scores
+// *across* the parts of a multi-part benchmark into one headline number.
+// "total_reps" = sum every part's rep-equivalent (Hero WODs scored "for
+// total reps", e.g. Jack's Triangle). Null = per-part scoring (default).
+export const SCORE_AGGREGATIONS = ["total_reps"] as const;
+export type ScoreAggregation = (typeof SCORE_AGGREGATIONS)[number];
+
 // ============================================
 // Movement Categories
 // ============================================
@@ -299,6 +307,12 @@ export interface BenchmarkAttempt {
   notes: string | null;
   createdAt: string;
   isPR: boolean;
+  // Provenance of the session this attempt was logged against.
+  // "manual_benchmark" = the athlete entered it directly from the
+  // benchmark screen; anything else (e.g. "manual", "benchmark_inferred",
+  // "parsed") = detected from a logged daily workout. Drives the
+  // Manual/Detected badge in history. Both kinds are always kept.
+  source: string | null;
 }
 
 // A score logged against a single part within a benchmark session. For
@@ -324,6 +338,17 @@ export interface BenchmarkSession {
   partAttempts: BenchmarkPartAttempt[];
   // True when any part in this session is the current PR for its part.
   isPR: boolean;
+  // See BenchmarkAttempt.source — "manual_benchmark" vs. detected.
+  source: string | null;
+  // Combined "total reps" score for this session — the sum of every part's
+  // rep contribution. Only populated when the benchmark's scoreAggregation
+  // is "total_reps"; null otherwise (per-part benchmarks). Null when the
+  // session has no scored parts.
+  combinedReps: number | null;
+  // True when this session's combinedReps is the athlete's best across all
+  // sessions for this benchmark (the combined-scoring analogue of per-part
+  // isPR). Always false for per-part benchmarks.
+  combinedIsPR: boolean;
 }
 
 export interface BenchmarkPartInfo {
@@ -340,6 +365,9 @@ export interface BenchmarkHistory {
   // first part's type (the historical convention); consumers should use
   // each part's own workoutType when rendering per-part scores.
   workoutType: WorkoutType;
+  // How per-part scores roll up. "total_reps" → each session carries a
+  // combinedReps total and combinedIsPR; null → per-part scoring (default).
+  scoreAggregation: ScoreAggregation | null;
   parts: BenchmarkPartInfo[];
   sessions: BenchmarkSession[];
 }
@@ -386,6 +414,9 @@ export interface BenchmarkWorkout {
   timeCapSeconds: number | null;
   amrapDurationSeconds: number | null;
   repScheme: string | null;
+  // "total_reps" → this benchmark's sections sum into one combined score;
+  // null → per-part scoring (default). See ScoreAggregation.
+  scoreAggregation: ScoreAggregation | null;
   isSystem: boolean;
   createdBy: string | null;
   communityId: string | null;
@@ -1026,6 +1057,10 @@ export interface WorkoutBuilderForm {
   workoutDate: string;
   parts: WorkoutBuilderPart[];
   benchmarkWorkoutId?: string | null;
+  // Section kind (main WOD / skill work / warm-up / …). Only surfaced by the
+  // personal-log builder via SmartBuilder's `showKindPicker`; coaches set the
+  // kind from their programming UI and gym/community writes ignore this field.
+  kind?: WorkoutSectionKindDisplay;
   // Workout-level vest fields. Three-state: 'none' | 'optional' | 'required'.
   vestRequirement?: VestRequirement;
   vestWeightMaleLb?: string;

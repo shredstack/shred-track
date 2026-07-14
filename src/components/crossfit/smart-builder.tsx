@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useCallback, useEffect } from "react";
+import { useState, useMemo, useCallback, useEffect, type ReactNode } from "react";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
@@ -32,7 +32,31 @@ import type {
 } from "@/types/crossfit";
 import { WORKOUT_TYPE_LABELS, WORKOUT_TYPE_COLORS } from "@/types/crossfit";
 import type { WorkoutSectionKind } from "@/db/schema";
+import { WORKOUT_SESSION_KIND_LABELS } from "@/db/schema";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import type { TrackKind } from "@/types/programming-tracks";
+
+// Kinds an athlete can pick for a personal log. Gym-only kinds (at_home,
+// monthly_challenge) are intentionally omitted — those are gym-programming
+// concepts, not something an athlete self-logs.
+const PERSONAL_KIND_OPTIONS: WorkoutSectionKind[] = [
+  "wod",
+  "warm_up",
+  "pre_skill",
+  "post_skill",
+  "stretching",
+  "custom",
+];
+const PERSONAL_KIND_LABELS: Partial<Record<WorkoutSectionKind, string>> =
+  Object.fromEntries(
+    PERSONAL_KIND_OPTIONS.map((k) => [k, WORKOUT_SESSION_KIND_LABELS[k]])
+  );
 
 /**
  * Authoring context for the title suggestion. Tells the LLM whether this
@@ -66,6 +90,19 @@ interface SmartBuilderProps {
   // Hide the vest requirements block — same rationale as hidePartner for
   // gym programming.
   hideVest?: boolean;
+  // Show a section-kind picker (WOD / skill / warm-up / …). Used by the
+  // personal-log flow so an athlete can classify their workout instead of
+  // everything defaulting to "Custom". Coaches set the kind from their
+  // programming UI, so this stays off there.
+  showKindPicker?: boolean;
+  // Require a non-empty title before the workout can be saved. The default
+  // flow lets an empty title fall back to the AI-suggested name; benchmarks
+  // need a real name (it's their identity), so they opt in here.
+  requireTitle?: boolean;
+  // Extra controls rendered on the review step (after the partner toggle).
+  // Used by the benchmark builder to add its combine-score toggle without
+  // forking the whole build/review flow.
+  extraFields?: ReactNode;
   // Authoring context. Forwarded to /api/workouts/suggest-title so the
   // LLM knows whether it's naming a WOD, pre-/post-skill section,
   // monthly challenge day, etc. Also gates server-side benchmark
@@ -81,6 +118,7 @@ function createEmptyForm(workoutDate?: string): WorkoutBuilderForm {
     description: "",
     workoutDate: workoutDate || localTodayString(),
     parts: [emptyPart()],
+    kind: "wod",
     vestRequirement: "none",
     vestWeightMaleLb: "",
     vestWeightFemaleLb: "",
@@ -274,6 +312,9 @@ export function SmartBuilder({
   hideDateInput,
   hidePartner,
   hideVest,
+  showKindPicker,
+  requireTitle,
+  extraFields,
   context,
 }: SmartBuilderProps) {
   const [step, setStep] = useState<Step>("build");
@@ -673,6 +714,34 @@ export function SmartBuilder({
             )}
           </div>
 
+          {/* Section kind (personal log only) */}
+          {showKindPicker && (
+            <div className="space-y-2">
+              <Label htmlFor="sb-kind">Type</Label>
+              <Select
+                value={form.kind ?? "wod"}
+                items={PERSONAL_KIND_LABELS}
+                onValueChange={(v) =>
+                  setForm((prev) => ({
+                    ...prev,
+                    kind: v as WorkoutSectionKind,
+                  }))
+                }
+              >
+                <SelectTrigger id="sb-kind" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {PERSONAL_KIND_OPTIONS.map((k) => (
+                    <SelectItem key={k} value={k}>
+                      {WORKOUT_SESSION_KIND_LABELS[k]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+
           {/* Date */}
           {!hideDateInput && (
             <WorkoutDateInput
@@ -709,6 +778,9 @@ export function SmartBuilder({
             />
           )}
 
+          {/* Caller-provided extras (e.g. benchmark combine-score toggle) */}
+          {extraFields}
+
           {/* Notes */}
           <div className="space-y-2">
             <Label htmlFor="sb-notes">Notes (optional)</Label>
@@ -726,7 +798,12 @@ export function SmartBuilder({
 
           {/* Actions */}
           <div className="flex gap-2">
-            <Button type="button" onClick={handleSubmit} className="flex-1">
+            <Button
+              type="button"
+              onClick={handleSubmit}
+              className="flex-1"
+              disabled={requireTitle && !form.title.trim()}
+            >
               <Save className="size-4" />
               {saveLabel ?? "Save Workout"}
             </Button>

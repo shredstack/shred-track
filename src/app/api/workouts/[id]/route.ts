@@ -5,6 +5,8 @@ import {
   crossfitWorkoutParts,
   scores,
   workoutSessions,
+  WORKOUT_SESSION_KINDS,
+  type WorkoutSessionKind,
 } from "@/db/schema";
 import { and, eq } from "drizzle-orm";
 import { getSessionUser } from "@/lib/session";
@@ -138,6 +140,17 @@ export async function PUT(
     return NextResponse.json({ error: "Workout not found" }, { status: 404 });
   }
 
+  // Section kind is only athlete-editable on a personal workout — gym content
+  // keeps the coach-assigned kind. Validated against the known set; anything
+  // else is ignored (leaves the kind unchanged).
+  const nextKind: WorkoutSessionKind | null =
+    session.userId &&
+    !session.communityId &&
+    typeof body.kind === "string" &&
+    (WORKOUT_SESSION_KINDS as readonly string[]).includes(body.kind)
+      ? (body.kind as WorkoutSessionKind)
+      : null;
+
   // Vest validation: if the resulting state has a vest in its prescription
   // (required or optional), at least one gendered weight must be set.
   // Only enforced when the caller is supplying parts (the body carries
@@ -176,6 +189,7 @@ export async function PUT(
         typeof body.coachNotes === "string" ? body.coachNotes.trim() : "";
       sessionPatch.coachNotes = trimmed.length > 0 ? body.coachNotes : null;
     }
+    if (nextKind) sessionPatch.kind = nextKind;
 
     if (Object.keys(sessionPatch).length === 0) {
       return NextResponse.json(session);
@@ -353,6 +367,7 @@ export async function PUT(
     if (body.published !== undefined) {
       sessionPatch.published = !!body.published;
     }
+    if (nextKind) sessionPatch.kind = nextKind;
     const updated =
       Object.keys(sessionPatch).length > 0
         ? await updateSession(tx, id, sessionPatch)

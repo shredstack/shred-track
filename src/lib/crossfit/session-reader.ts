@@ -394,8 +394,15 @@ export async function readSessionWorkouts(
   };
   const groupByKey = new Map<string, Group>();
   for (const s of sessionRows) {
-    const scopeKey = s.communityId ?? `u:${s.userId}`;
-    const key = `${scopeKey}|${s.workoutDate}`;
+    // Gym days are one card per (community, date): warm-up + WOD + accessory
+    // are sections of the same programmed day. Personal logs are NOT — each
+    // personal session is its own workout with its own title, so we key on the
+    // session id to keep them as separate cards. (Re-doing the exact same WOD
+    // on a date reuses one session via findExistingSession, so identical
+    // repeats still collapse to a single card.)
+    const key = s.communityId
+      ? `c:${s.communityId}|${s.workoutDate}`
+      : `u:${s.userId}|${s.workoutDate}|${s.id}`;
     let g = groupByKey.get(key);
     if (!g) {
       g = { key, sessions: [] };

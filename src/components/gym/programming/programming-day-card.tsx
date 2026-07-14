@@ -853,6 +853,15 @@ function SectionRow({
         form.partnerCount && form.partnerCount.trim()
           ? Number(form.partnerCount)
           : null;
+      // Vest requirements are template-level; forward the three-state value
+      // plus the gendered lb inputs so coaches can prescribe a vest (e.g.
+      // "Murph with vest"). Empty weight inputs collapse to null.
+      const vestMaleLb = form.vestWeightMaleLb?.trim()
+        ? form.vestWeightMaleLb.trim()
+        : null;
+      const vestFemaleLb = form.vestWeightFemaleLb?.trim()
+        ? form.vestWeightFemaleLb.trim()
+        : null;
       await saveSectionContent({
         parts,
         title: trimmedTitle ? trimmedTitle : undefined,
@@ -865,6 +874,9 @@ function SectionRow({
           partnerCountNum > 0
             ? partnerCountNum
             : null,
+        vestRequirement: form.vestRequirement ?? "none",
+        vestWeightMaleLb: vestMaleLb,
+        vestWeightFemaleLb: vestFemaleLb,
       });
     },
     [saveSectionContent]
@@ -1113,7 +1125,6 @@ function SectionRow({
               isBenchmarkSubmitting={builderSaving}
               builderInitialForm={builderInitialForm}
               lockedDate
-              hideVest
               builderContext={{ sectionKind: section.kind }}
             />
           )}

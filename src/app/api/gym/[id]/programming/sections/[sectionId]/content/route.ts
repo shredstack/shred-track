@@ -7,7 +7,7 @@
 // PUT replaces the session's content. Body shape:
 //   { body?: string | null, parts?: PartInput[], title?, notes?,
 //     benchmarkWorkoutId?, description?, isPartner?, partnerCount?,
-//     requiresVest?, vestWeightMaleLb?, vestWeightFemaleLb? }
+//     vestRequirement?, vestWeightMaleLb?, vestWeightFemaleLb? }
 //
 // In the unified schema there is no "section" table — sections ARE
 // workout_sessions rows. When `parts` is supplied, the route routes
@@ -40,6 +40,7 @@ import {
 import { forkOrEditTemplate } from "@/lib/crossfit/fork-template";
 import { updateSession } from "@/lib/crossfit/session-writer";
 import { inngest } from "@/inngest/client";
+import type { VestRequirement } from "@/types/crossfit";
 
 async function loadSection(sectionId: string, communityId: string) {
   const [row] = await db
@@ -204,7 +205,7 @@ export async function PUT(
     description?: string | null;
     isPartner?: boolean;
     partnerCount?: number | null;
-    requiresVest?: boolean;
+    vestRequirement?: VestRequirement;
     vestWeightMaleLb?: number | string | null;
     vestWeightFemaleLb?: number | string | null;
   } | null;
@@ -295,8 +296,10 @@ export async function PUT(
           amrapDurationSeconds: firstPart.amrapDurationSeconds ?? null,
           repScheme: firstPart.repScheme ?? null,
           rounds: firstPart.rounds ?? null,
-          requiresVest:
-            body.requiresVest !== undefined ? !!body.requiresVest : undefined,
+          vestRequirement:
+            body.vestRequirement !== undefined
+              ? body.vestRequirement
+              : undefined,
           vestWeightMaleLb:
             body.vestWeightMaleLb !== undefined ? body.vestWeightMaleLb : null,
           vestWeightFemaleLb:

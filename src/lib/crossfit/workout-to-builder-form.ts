@@ -33,6 +33,9 @@ export function workoutToBuilderForm(w: WorkoutDisplay): WorkoutBuilderForm {
     description: w.description ?? "",
     workoutDate: w.workoutDate,
     benchmarkWorkoutId: w.benchmarkWorkoutId ?? null,
+    // Personal logs are one session per card, so the first section's kind is
+    // the workout's kind. Preserved so the edit builder restores the picker.
+    kind: w.sections?.[0]?.kind ?? undefined,
     vestRequirement: w.vestRequirement ?? "none",
     vestWeightMaleLb:
       w.vestWeightMaleLb != null ? String(w.vestWeightMaleLb) : "",

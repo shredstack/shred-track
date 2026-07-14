@@ -140,6 +140,8 @@ export type UpsertTemplateInput = {
   amrapDurationSeconds?: number | null;
   repScheme?: string | null;
   rounds?: number | null;
+  // Benchmark-level score combination (e.g. "total_reps"). Null = per-part.
+  scoreAggregation?: string | null;
   vestRequirement?: VestRequirement;
   vestWeightMaleLb?: number | string | null;
   vestWeightFemaleLb?: number | string | null;
@@ -404,6 +406,7 @@ export async function upsertTemplate(
       amrapDurationSeconds: input.amrapDurationSeconds ?? null,
       repScheme: input.repScheme ?? null,
       rounds: input.rounds ?? null,
+      scoreAggregation: input.scoreAggregation ?? null,
       vestRequirement: input.vestRequirement ?? "none",
       vestWeightMaleLb:
         input.vestWeightMaleLb != null ? String(input.vestWeightMaleLb) : null,

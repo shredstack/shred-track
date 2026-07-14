@@ -1,7 +1,6 @@
 "use client";
 
-import { useState, useMemo, useCallback } from "react";
-import { useRouter } from "next/navigation";
+import { useState, useMemo, useCallback, useRef } from "react";
 import { toast } from "sonner";
 import {
   Search,
@@ -27,9 +26,17 @@ import {
 import {
   useBenchmarks,
   useBenchmarkHistory,
-  useCreateRepMaxAttempt,
+  useLogRepMaxBenchmark,
   useCreateWorkoutFromBenchmark,
+  MANUAL_BENCHMARK_SOURCE,
 } from "@/hooks/useBenchmarks";
+import {
+  useLogScore,
+  useDeleteWorkout,
+  wireWorkoutToDisplay,
+  type WireWorkout,
+} from "@/hooks/useWorkouts";
+import { ScoreEntry } from "@/components/crossfit/score-entry";
 import {
   WORKOUT_TYPE_LABELS,
   WORKOUT_TYPE_COLORS,
@@ -47,6 +54,9 @@ import type {
   RepMaxStat,
   RepMaxTarget,
   WeightliftingBenchmarkHistory,
+  WorkoutPartDisplay,
+  WorkoutDisplay,
+  ScoreInput,
 } from "@/types/crossfit";
 import { WeightliftingBenchmarkTabs } from "@/components/crossfit/weightlifting-benchmark-tabs";
 import { formatShortDate } from "@/lib/format-date";
@@ -76,10 +86,79 @@ function toLocalDateString(d: Date) {
   return `${y}-${m}-${day}`;
 }
 
+// Fetch a freshly-created benchmark session and return the WorkoutPartDisplay
+// list ScoreEntry needs. The day-view reader flattens parts across every
+// session on that date, so we narrow to just this benchmark's parts.
+async function loadBenchmarkSessionParts(
+  sessionId: string,
+  benchmarkPartIds: string[]
+): Promise<WorkoutPartDisplay[]> {
+  const res = await fetch(`/api/workouts/${sessionId}`);
+  if (!res.ok) throw new Error("Couldn't load the workout to log against.");
+  const wire = (await res.json()) as WireWorkout;
+  const display = wireWorkoutToDisplay(wire);
+  const idSet = new Set(benchmarkPartIds);
+  const filtered = display.parts.filter((p) => idSet.has(p.id));
+  // Fall back to all parts if the id-narrowing came up empty (defensive:
+  // the benchmark should always own at least one of the day's parts).
+  return filtered.length > 0 ? filtered : display.parts;
+}
+
+// A materialized benchmark session ready to be scored via ScoreEntry.
+interface ScoringTarget {
+  sessionId: string;
+  parts: WorkoutPartDisplay[];
+  title: string;
+  workout: Pick<
+    WorkoutDisplay,
+    | "vestRequirement"
+    | "vestWeightMaleLb"
+    | "vestWeightFemaleLb"
+    | "isPartner"
+    | "partnerCount"
+  >;
+}
+
 export default function BenchmarksPage() {
   const [search, setSearch] = useState("");
   const [pillFilter, setPillFilter] = useState<PillValue>("all");
   const [selected, setSelected] = useState<BenchmarkWorkout | null>(null);
+
+  // WOD-benchmark scoring: after materializing a session we open ScoreEntry
+  // over it. `scoredRef` tracks whether any part was actually saved so we
+  // can delete an abandoned empty session on close.
+  const [scoring, setScoring] = useState<ScoringTarget | null>(null);
+  const scoredRef = useRef(false);
+  const logScore = useLogScore();
+  const deleteWorkout = useDeleteWorkout();
+
+  const handleStartScoring = useCallback((target: ScoringTarget) => {
+    scoredRef.current = false;
+    setScoring(target);
+  }, []);
+
+  const handleScoreSubmit = useCallback(
+    async (_partId: string, score: ScoreInput) => {
+      await logScore.mutateAsync(score);
+      scoredRef.current = true;
+    },
+    [logScore]
+  );
+
+  const handleScoreOpenChange = useCallback(
+    (open: boolean) => {
+      if (open) return;
+      const target = scoring;
+      setScoring(null);
+      // Nothing was logged — remove the empty session so it doesn't linger
+      // as a scoreless workout on the day (and never as a phantom history
+      // entry). Best-effort; a failure here is harmless.
+      if (target && !scoredRef.current) {
+        void deleteWorkout.mutateAsync(target.sessionId).catch(() => {});
+      }
+    },
+    [scoring, deleteWorkout]
+  );
 
   // Map the active pill onto the right query param. "all" leaves both
   // unset; "custom" filters by ownership; named slugs filter by the
@@ -180,6 +259,24 @@ export default function BenchmarksPage() {
         <BenchmarkDetailDialog
           benchmark={selected}
           onClose={() => setSelected(null)}
+          onStartScoring={handleStartScoring}
+        />
+      )}
+
+      {/* Inline result entry for WOD-style benchmarks. Reuses the same
+          ScoreEntry the WODs screen uses, so every score type + multi-part
+          + scaling works without a bounce to the day view. */}
+      {scoring && (
+        <ScoreEntry
+          key={scoring.sessionId}
+          open
+          onOpenChange={handleScoreOpenChange}
+          workoutId={scoring.sessionId}
+          workoutTitle={scoring.title}
+          parts={scoring.parts}
+          workout={scoring.workout}
+          onSubmit={handleScoreSubmit}
+          communityId={null}
         />
       )}
     </div>
@@ -387,17 +484,22 @@ function BenchmarkMovementList({
 function BenchmarkDetailDialog({
   benchmark,
   onClose,
+  onStartScoring,
 }: {
   benchmark: BenchmarkWorkout;
   onClose: () => void;
+  onStartScoring: (target: ScoringTarget) => void;
 }) {
-  const router = useRouter();
   const { data: history, isLoading: historyLoading } = useBenchmarkHistory(
     benchmark.id
   );
   const createWorkout = useCreateWorkoutFromBenchmark();
-  const createRepMaxAttempt = useCreateRepMaxAttempt();
+  const logRepMax = useLogRepMaxBenchmark();
   const [date, setDate] = useState(toLocalDateString(new Date()));
+  // Which rep target is mid-save, so its input can show a spinner.
+  const [savingTarget, setSavingTarget] = useState<RepMaxTarget | null>(null);
+  // True while we materialize a WOD session before opening ScoreEntry.
+  const [preparing, setPreparing] = useState(false);
 
   const isWeightlifting = !!benchmark.weightliftingMovementId;
   const wlHistory =
@@ -405,63 +507,88 @@ function BenchmarkDetailDialog({
       ? (history as WeightliftingBenchmarkHistory)
       : null;
 
-  const handleLogAttempt = useCallback(() => {
-    createWorkout.mutate(
-      { benchmarkWorkoutId: benchmark.id, workoutDate: date },
-      {
-        onSuccess: () => {
-          toast.success(`Added ${benchmark.name} to ${formatShortDate(date)}`, {
-            description: "Tap WODs to log your score.",
-          });
-          onClose();
-          // Deep-link to the day the workout was added to, not "today",
-          // so the user lands directly on the new workout.
-          router.push(`/crossfit?date=${date}`);
+  // Materialize the benchmark as a dated session, then open ScoreEntry over
+  // it so the athlete logs their result inline. The session is stamped as a
+  // manual benchmark entry; ScoreEntry's onSubmit writes the score.
+  const handleLogWod = useCallback(async () => {
+    setPreparing(true);
+    try {
+      const created = await createWorkout.mutateAsync({
+        benchmarkWorkoutId: benchmark.id,
+        workoutDate: date,
+        source: MANUAL_BENCHMARK_SOURCE,
+      });
+      const sessionId: string | undefined = created?.id;
+      if (!sessionId) throw new Error("Couldn't create the workout.");
+      const parts = await loadBenchmarkSessionParts(
+        sessionId,
+        benchmark.parts.map((p) => p.id)
+      );
+      onStartScoring({
+        sessionId,
+        parts,
+        title: benchmark.name,
+        workout: {
+          vestRequirement: benchmark.vestRequirement,
+          vestWeightMaleLb: benchmark.vestWeightMaleLb ?? undefined,
+          vestWeightFemaleLb: benchmark.vestWeightFemaleLb ?? undefined,
+          isPartner: benchmark.isPartner,
+          partnerCount: benchmark.partnerCount ?? undefined,
         },
-        onError: (err) => {
-          toast.error(
-            err instanceof Error ? err.message : "Failed to add workout"
-          );
-        },
-      }
-    );
-  }, [benchmark.id, benchmark.name, createWorkout, date, onClose, router]);
+      });
+      onClose();
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to log benchmark"
+      );
+    } finally {
+      setPreparing(false);
+    }
+  }, [benchmark, date, createWorkout, onStartScoring, onClose]);
 
-  const handleLogRepMaxAttempt = useCallback(
-    (repTarget: RepMaxTarget) => {
+  const handleSaveRepMax = useCallback(
+    (repTarget: RepMaxTarget, weightLbs: number) => {
       if (!benchmark.weightliftingMovementId) return;
-      createRepMaxAttempt.mutate(
+      // The canonical weightlifting benchmark has exactly one for_load part
+      // with one movement; the auto-linked session attaches its score there.
+      const part = benchmark.parts[0];
+      const movement = part?.movements[0];
+      if (!part || !movement) {
+        toast.error("This benchmark isn't set up for rep-max logging.");
+        return;
+      }
+      setSavingTarget(repTarget);
+      logRepMax.mutate(
         {
           movementId: benchmark.weightliftingMovementId,
           movementName: benchmark.name,
           repTarget,
+          weightLbs,
           workoutDate: date,
+          workoutPartId: part.id,
+          workoutMovementId: movement.id,
         },
         {
           onSuccess: () => {
             toast.success(
-              `Added ${benchmark.name} ${repTarget}RM to ${formatShortDate(date)}`,
-              { description: "Tap WODs to log your score." }
+              `Logged ${weightLbs} lb ${repTarget}RM for ${benchmark.name}`
             );
-            onClose();
-            // Deep-link to the day the rep-max workout was added to.
-            router.push(`/crossfit?date=${date}`);
           },
           onError: (err) => {
             toast.error(
-              err instanceof Error ? err.message : "Failed to add workout"
+              err instanceof Error ? err.message : "Failed to log benchmark"
             );
           },
+          onSettled: () => setSavingTarget(null),
         }
       );
     },
     [
       benchmark.name,
+      benchmark.parts,
       benchmark.weightliftingMovementId,
-      createRepMaxAttempt,
       date,
-      onClose,
-      router,
+      logRepMax,
     ]
   );
 
@@ -526,14 +653,9 @@ function BenchmarkDetailDialog({
               ) : (
                 <WeightliftingBenchmarkTabs
                   variants={wlHistory?.repMaxHistory.variants ?? []}
-                  onLogAttempt={handleLogRepMaxAttempt}
+                  onSaveWeight={handleSaveRepMax}
+                  savingTarget={savingTarget}
                 />
-              )}
-
-              {createRepMaxAttempt.isPending && (
-                <p className="text-center text-xs text-muted-foreground">
-                  Adding workout…
-                </p>
               )}
             </>
           ) : (
@@ -626,6 +748,7 @@ function BenchmarkDetailDialog({
                         key={s.sessionId}
                         session={s}
                         isMultiPart={history.parts.length > 1}
+                        isCombined={history.scoreAggregation === "total_reps"}
                       />
                     ))}
                   </div>
@@ -650,19 +773,21 @@ function BenchmarkDetailDialog({
                   />
                   <p className="flex items-center gap-1 text-[11px] text-muted-foreground">
                     <CalendarDays className="size-3" />
-                    Adds the workout to that day so you can log your score.
+                    The date this result is logged against.
                   </p>
                 </div>
 
                 <Button
                   className="w-full"
-                  onClick={handleLogAttempt}
-                  disabled={createWorkout.isPending}
+                  onClick={handleLogWod}
+                  disabled={preparing}
                 >
-                  <Plus className="size-4" />
-                  {createWorkout.isPending
-                    ? "Adding..."
-                    : "Log this benchmark"}
+                  {preparing ? (
+                    <Loader2 className="size-4 animate-spin" />
+                  ) : (
+                    <Plus className="size-4" />
+                  )}
+                  {preparing ? "Opening…" : "Log my result"}
                 </Button>
               </div>
             </>
@@ -680,20 +805,49 @@ function BenchmarkDetailDialog({
 function SessionRow({
   session,
   isMultiPart,
+  isCombined,
 }: {
   session: BenchmarkSession;
   isMultiPart: boolean;
+  // When true, this benchmark sums its sections into one "total reps" score.
+  // We lead with that combined total and demote the per-section scores to a
+  // breakdown underneath.
+  isCombined: boolean;
 }) {
   const firstNotes = session.partAttempts.find((pa) => pa.notes)?.notes ?? null;
+  const showCombined = isCombined && session.combinedReps != null;
   return (
     <div className="flex items-start justify-between gap-2 rounded-md border border-border/40 bg-muted/20 px-3 py-2">
       <div className="flex min-w-0 flex-col gap-1">
-        <div className="flex flex-col gap-0.5">
+        {showCombined && (
+          <div className="flex items-center gap-2">
+            <span className="text-sm font-semibold">
+              {session.combinedReps} reps
+            </span>
+            {session.combinedIsPR && (
+              <Badge className="gap-1 bg-amber-500/15 text-amber-300 border border-amber-500/30 hover:bg-amber-500/15">
+                <Star className="size-3" />
+                PR
+              </Badge>
+            )}
+          </div>
+        )}
+        <div
+          className={
+            showCombined
+              ? "flex flex-col gap-0.5 border-l border-border/40 pl-2"
+              : "flex flex-col gap-0.5"
+          }
+        >
           {session.partAttempts.map((pa) => (
             <PartScoreLine
               key={pa.scoreId}
               partAttempt={pa}
               showPartLabel={isMultiPart}
+              // In combined mode the headline carries the PR; don't repeat the
+              // per-section PR star (it's per-part and would be noise).
+              hidePR={showCombined}
+              muted={showCombined}
             />
           ))}
         </div>
@@ -707,12 +861,20 @@ function SessionRow({
         <span className="text-xs text-muted-foreground">
           {formatShortDate(session.workoutDate)}
         </span>
-        <Badge
-          variant="outline"
-          className="text-[10px] uppercase text-muted-foreground"
-        >
-          {session.division.replace("_", " ")}
-        </Badge>
+        <div className="flex items-center gap-1">
+          <Badge
+            variant="outline"
+            className="text-[10px] text-muted-foreground"
+          >
+            {session.source === MANUAL_BENCHMARK_SOURCE ? "Manual" : "Detected"}
+          </Badge>
+          <Badge
+            variant="outline"
+            className="text-[10px] uppercase text-muted-foreground"
+          >
+            {session.division.replace("_", " ")}
+          </Badge>
+        </div>
       </div>
     </div>
   );
@@ -721,9 +883,13 @@ function SessionRow({
 function PartScoreLine({
   partAttempt,
   showPartLabel,
+  hidePR = false,
+  muted = false,
 }: {
   partAttempt: BenchmarkPartAttempt;
   showPartLabel: boolean;
+  hidePR?: boolean;
+  muted?: boolean;
 }) {
   const display = formatBenchmarkAttempt(
     partAttempt.partWorkoutType,
@@ -736,8 +902,16 @@ function PartScoreLine({
           {partAttempt.partLabel ?? `Part ${partAttempt.partOrderIndex + 1}`}
         </span>
       )}
-      <span className="text-sm font-semibold">{display}</span>
-      {partAttempt.isPR && (
+      <span
+        className={
+          muted
+            ? "text-xs text-muted-foreground"
+            : "text-sm font-semibold"
+        }
+      >
+        {display}
+      </span>
+      {!hidePR && partAttempt.isPR && (
         <Badge className="gap-1 bg-amber-500/15 text-amber-300 border border-amber-500/30 hover:bg-amber-500/15">
           <Star className="size-3" />
           PR

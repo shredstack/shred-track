@@ -262,3 +262,52 @@ describe("classifyRepMaxSets", () => {
     expect(result.size).toBe(1);
   });
 });
+
+// Requirement: a manually-entered benchmark and PRs detected off daily
+// workouts coexist in one history, and a later *worse* (lighter) attempt —
+// whatever its source — must never override the heavier best. The best is
+// always derived as the max across every attempt, so a lighter attempt is
+// just a non-PR history row. These tests pin that guarantee at the pure
+// helper level (pickBestPerRepTarget is the weightlifting PR surface).
+describe("best is never overridden by a worse attempt", () => {
+  const score = (overrides: Partial<RepTargetScore>): RepTargetScore => ({
+    scoreId: "s",
+    workoutDate: "2026-04-01",
+    weightLbs: 100,
+    repTarget: 1,
+    ...overrides,
+  });
+
+  it("keeps a heavier manual 1RM when a lighter attempt is logged later", () => {
+    const result = pickBestPerRepTarget([
+      // Manually entered — the athlete's true max.
+      score({ scoreId: "manual", weightLbs: 405, workoutDate: "2026-05-01" }),
+      // A lighter deadlift detected off a later daily workout.
+      score({ scoreId: "daily", weightLbs: 315, workoutDate: "2026-07-01" }),
+    ]);
+    expect(result[1]?.scoreId).toBe("manual");
+    expect(result[1]?.weightLbs).toBe(405);
+  });
+
+  it("is order-independent — a lighter attempt processed last still loses", () => {
+    const heavierFirst = pickBestPerRepTarget([
+      score({ scoreId: "heavy", weightLbs: 405 }),
+      score({ scoreId: "light", weightLbs: 315 }),
+    ]);
+    const lighterFirst = pickBestPerRepTarget([
+      score({ scoreId: "light", weightLbs: 315 }),
+      score({ scoreId: "heavy", weightLbs: 405 }),
+    ]);
+    expect(heavierFirst[1]?.scoreId).toBe("heavy");
+    expect(lighterFirst[1]?.scoreId).toBe("heavy");
+  });
+
+  it("only a genuinely heavier attempt becomes the new PR", () => {
+    const result = pickBestPerRepTarget([
+      score({ scoreId: "old", weightLbs: 405, workoutDate: "2026-05-01" }),
+      score({ scoreId: "new-pr", weightLbs: 425, workoutDate: "2026-07-01" }),
+    ]);
+    expect(result[1]?.scoreId).toBe("new-pr");
+    expect(result[1]?.weightLbs).toBe(425);
+  });
+});
