@@ -46,7 +46,37 @@ export async function GET(_req: NextRequest) {
           prescribedReps: crossfitWorkoutMovements.prescribedReps,
           prescribedWeightMale: crossfitWorkoutMovements.prescribedWeightMale,
           prescribedWeightFemale: crossfitWorkoutMovements.prescribedWeightFemale,
+          prescribedCaloriesMale: crossfitWorkoutMovements.prescribedCaloriesMale,
+          prescribedCaloriesFemale:
+            crossfitWorkoutMovements.prescribedCaloriesFemale,
+          prescribedDistanceMale: crossfitWorkoutMovements.prescribedDistanceMale,
+          prescribedDistanceFemale:
+            crossfitWorkoutMovements.prescribedDistanceFemale,
+          prescribedDurationSecondsMale:
+            crossfitWorkoutMovements.prescribedDurationSecondsMale,
+          prescribedDurationSecondsFemale:
+            crossfitWorkoutMovements.prescribedDurationSecondsFemale,
+          prescribedHeightInches: crossfitWorkoutMovements.prescribedHeightInches,
+          prescribedHeightInchesMale:
+            crossfitWorkoutMovements.prescribedHeightInchesMale,
+          prescribedHeightInchesFemale:
+            crossfitWorkoutMovements.prescribedHeightInchesFemale,
+          prescribedWeightMaleBwMultiplier:
+            crossfitWorkoutMovements.prescribedWeightMaleBwMultiplier,
+          prescribedWeightFemaleBwMultiplier:
+            crossfitWorkoutMovements.prescribedWeightFemaleBwMultiplier,
+          tempo: crossfitWorkoutMovements.tempo,
+          isMaxReps: crossfitWorkoutMovements.isMaxReps,
+          captureDurationPerRound:
+            crossfitWorkoutMovements.captureDurationPerRound,
+          isSideCadence: crossfitWorkoutMovements.isSideCadence,
+          equipmentCount: crossfitWorkoutMovements.equipmentCount,
+          rxStandard: crossfitWorkoutMovements.rxStandard,
+          notes: crossfitWorkoutMovements.notes,
           movementName: movements.canonicalName,
+          category: movements.category,
+          isWeighted: movements.isWeighted,
+          metricType: movements.metricType,
         })
         .from(crossfitWorkoutMovements)
         .innerJoin(movements, eq(movements.id, crossfitWorkoutMovements.movementId))
@@ -86,12 +116,26 @@ export async function GET(_req: NextRequest) {
       repScheme: p.repScheme,
       rounds: p.rounds,
       structure: p.structure,
+      intervalWorkSeconds: p.intervalWorkSeconds,
+      intervalRestSeconds: p.intervalRestSeconds,
+      intervalRounds: p.intervalRounds,
+      sideCadenceIntervalSeconds: p.sideCadenceIntervalSeconds,
+      sideCadenceOpenEnded: p.sideCadenceOpenEnded,
+      scoreType: p.scoreType,
+      roundScoreAggregation: p.roundScoreAggregation,
+      roundWindowSeconds: p.roundWindowSeconds,
       notes: p.notes,
+      // Full movement shape so the admin editor round-trips every
+      // prescription. Omitting a field here silently wipes it on the next
+      // edit-save (the write path re-inserts movements from the form).
       movements: (movementsByPart.get(p.id) ?? []).map((m) => ({
         id: m.id,
         movementId: m.movementId,
         movementName: m.movementName,
         orderIndex: m.orderIndex,
+        category: m.category,
+        isWeighted: m.isWeighted,
+        metricType: m.metricType,
         prescribedReps: m.prescribedReps,
         prescribedWeightMale:
           m.prescribedWeightMale != null
@@ -101,6 +145,39 @@ export async function GET(_req: NextRequest) {
           m.prescribedWeightFemale != null
             ? Number(m.prescribedWeightFemale)
             : null,
+        prescribedCaloriesMale: m.prescribedCaloriesMale,
+        prescribedCaloriesFemale: m.prescribedCaloriesFemale,
+        prescribedDistanceMale: m.prescribedDistanceMale,
+        prescribedDistanceFemale: m.prescribedDistanceFemale,
+        prescribedDurationSecondsMale: m.prescribedDurationSecondsMale,
+        prescribedDurationSecondsFemale: m.prescribedDurationSecondsFemale,
+        prescribedHeightInches:
+          m.prescribedHeightInches != null
+            ? Number(m.prescribedHeightInches)
+            : null,
+        prescribedHeightInchesMale:
+          m.prescribedHeightInchesMale != null
+            ? Number(m.prescribedHeightInchesMale)
+            : null,
+        prescribedHeightInchesFemale:
+          m.prescribedHeightInchesFemale != null
+            ? Number(m.prescribedHeightInchesFemale)
+            : null,
+        prescribedWeightMaleBwMultiplier:
+          m.prescribedWeightMaleBwMultiplier != null
+            ? Number(m.prescribedWeightMaleBwMultiplier)
+            : null,
+        prescribedWeightFemaleBwMultiplier:
+          m.prescribedWeightFemaleBwMultiplier != null
+            ? Number(m.prescribedWeightFemaleBwMultiplier)
+            : null,
+        tempo: m.tempo,
+        isMaxReps: !!m.isMaxReps,
+        captureDurationPerRound: !!m.captureDurationPerRound,
+        isSideCadence: !!m.isSideCadence,
+        equipmentCount: m.equipmentCount,
+        rxStandard: m.rxStandard,
+        notes: m.notes,
       })),
       blocks: [],
     }));
