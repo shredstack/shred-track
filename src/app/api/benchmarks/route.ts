@@ -43,6 +43,12 @@ import {
   upsertTemplate,
   type TemplatePartInput,
 } from "@/lib/crossfit/upsert-template";
+import {
+  crossfitMovementColumns,
+  fetchBenchmarkBlocksByPart,
+  rowToBenchmarkMovement,
+  rowToBenchmarkPart,
+} from "@/lib/crossfit/template-reader";
 
 export async function GET(req: NextRequest) {
   const user = await getSessionUser();
@@ -127,54 +133,7 @@ export async function GET(req: NextRequest) {
       : Promise.resolve([] as never[]),
     benchmarkIds.length
       ? db
-          .select({
-            id: crossfitWorkoutMovements.id,
-            crossfitWorkoutId: crossfitWorkoutMovements.crossfitWorkoutId,
-            crossfitWorkoutPartId:
-              crossfitWorkoutMovements.crossfitWorkoutPartId,
-            crossfitWorkoutBlockId:
-              crossfitWorkoutMovements.crossfitWorkoutBlockId,
-            movementId: crossfitWorkoutMovements.movementId,
-            orderIndex: crossfitWorkoutMovements.orderIndex,
-            prescribedReps: crossfitWorkoutMovements.prescribedReps,
-            prescribedWeightMale: crossfitWorkoutMovements.prescribedWeightMale,
-            prescribedWeightFemale:
-              crossfitWorkoutMovements.prescribedWeightFemale,
-            prescribedCaloriesMale:
-              crossfitWorkoutMovements.prescribedCaloriesMale,
-            prescribedCaloriesFemale:
-              crossfitWorkoutMovements.prescribedCaloriesFemale,
-            prescribedDistanceMale:
-              crossfitWorkoutMovements.prescribedDistanceMale,
-            prescribedDistanceFemale:
-              crossfitWorkoutMovements.prescribedDistanceFemale,
-            prescribedDurationSecondsMale:
-              crossfitWorkoutMovements.prescribedDurationSecondsMale,
-            prescribedDurationSecondsFemale:
-              crossfitWorkoutMovements.prescribedDurationSecondsFemale,
-            prescribedHeightInches:
-              crossfitWorkoutMovements.prescribedHeightInches,
-            prescribedHeightInchesMale:
-              crossfitWorkoutMovements.prescribedHeightInchesMale,
-            prescribedHeightInchesFemale:
-              crossfitWorkoutMovements.prescribedHeightInchesFemale,
-            prescribedWeightMaleBwMultiplier:
-              crossfitWorkoutMovements.prescribedWeightMaleBwMultiplier,
-            prescribedWeightFemaleBwMultiplier:
-              crossfitWorkoutMovements.prescribedWeightFemaleBwMultiplier,
-            tempo: crossfitWorkoutMovements.tempo,
-            isMaxReps: crossfitWorkoutMovements.isMaxReps,
-            captureDurationPerRound:
-              crossfitWorkoutMovements.captureDurationPerRound,
-            isSideCadence: crossfitWorkoutMovements.isSideCadence,
-            equipmentCount: crossfitWorkoutMovements.equipmentCount,
-            rxStandard: crossfitWorkoutMovements.rxStandard,
-            notes: crossfitWorkoutMovements.notes,
-            movementName: movements.canonicalName,
-            category: movements.category,
-            isWeighted: movements.isWeighted,
-            metricType: movements.metricType,
-          })
+          .select(crossfitMovementColumns)
           .from(crossfitWorkoutMovements)
           .innerJoin(movements, eq(movements.id, crossfitWorkoutMovements.movementId))
           .where(
@@ -385,84 +344,19 @@ export async function GET(req: NextRequest) {
     }
   }
 
+  const blocksByPart = await fetchBenchmarkBlocksByPart(benchmarkIds);
+
   // Assemble the response — same wire shape the legacy reader produced,
   // remapping crossfit_workouts.title → name and the parts/movements
   // shape via the same per-row layout BenchmarkWorkout expects.
   const result = rows.map((bw) => {
-    const parts = (partsByBenchmark.get(bw.id) ?? []).map((p) => {
-      const partMovements = (movementsByPart.get(p.id) ?? []).map((m) => ({
-        id: m.id,
-        movementId: m.movementId,
-        movementName: m.movementName,
-        orderIndex: m.orderIndex,
-        blockId: m.crossfitWorkoutBlockId,
-        category: m.category,
-        isWeighted: m.isWeighted,
-        metricType: m.metricType,
-        prescribedReps: m.prescribedReps,
-        prescribedWeightMale:
-          m.prescribedWeightMale != null
-            ? Number(m.prescribedWeightMale)
-            : null,
-        prescribedWeightFemale:
-          m.prescribedWeightFemale != null
-            ? Number(m.prescribedWeightFemale)
-            : null,
-        prescribedCaloriesMale: m.prescribedCaloriesMale,
-        prescribedCaloriesFemale: m.prescribedCaloriesFemale,
-        prescribedDistanceMale: m.prescribedDistanceMale,
-        prescribedDistanceFemale: m.prescribedDistanceFemale,
-        prescribedDurationSecondsMale: m.prescribedDurationSecondsMale,
-        prescribedDurationSecondsFemale: m.prescribedDurationSecondsFemale,
-        prescribedHeightInches:
-          m.prescribedHeightInches != null
-            ? Number(m.prescribedHeightInches)
-            : null,
-        prescribedHeightInchesMale:
-          m.prescribedHeightInchesMale != null
-            ? Number(m.prescribedHeightInchesMale)
-            : null,
-        prescribedHeightInchesFemale:
-          m.prescribedHeightInchesFemale != null
-            ? Number(m.prescribedHeightInchesFemale)
-            : null,
-        prescribedWeightMaleBwMultiplier:
-          m.prescribedWeightMaleBwMultiplier != null
-            ? Number(m.prescribedWeightMaleBwMultiplier)
-            : null,
-        prescribedWeightFemaleBwMultiplier:
-          m.prescribedWeightFemaleBwMultiplier != null
-            ? Number(m.prescribedWeightFemaleBwMultiplier)
-            : null,
-        tempo: m.tempo,
-        isMaxReps: !!m.isMaxReps,
-        captureDurationPerRound: !!m.captureDurationPerRound,
-        isSideCadence: !!m.isSideCadence,
-        equipmentCount: m.equipmentCount,
-        rxStandard: m.rxStandard,
-        notes: m.notes,
-      }));
-      return {
-        id: p.id,
-        orderIndex: p.orderIndex,
-        label: p.label,
-        workoutType: p.workoutType,
-        timeCapSeconds: p.timeCapSeconds,
-        amrapDurationSeconds: p.amrapDurationSeconds,
-        emomIntervalSeconds: p.emomIntervalSeconds,
-        repScheme: p.repScheme,
-        rounds: p.rounds,
-        structure: p.structure,
-        intervalWorkSeconds: p.intervalWorkSeconds,
-        intervalRestSeconds: p.intervalRestSeconds,
-        intervalRounds: p.intervalRounds,
-        sideCadenceIntervalSeconds: p.sideCadenceIntervalSeconds,
-        sideCadenceOpenEnded: p.sideCadenceOpenEnded,
-        notes: p.notes,
-        movements: partMovements,
-        blocks: [],
-      };
-    });
+    const parts = (partsByBenchmark.get(bw.id) ?? []).map((p) =>
+      rowToBenchmarkPart(
+        p,
+        (movementsByPart.get(p.id) ?? []).map(rowToBenchmarkMovement),
+        blocksByPart.get(p.id) ?? []
+      )
+    );
     const flatMovements = (movementsByBenchmark.get(bw.id) ?? []).map((m) => ({
       id: m.id,
       movementId: m.movementId,
