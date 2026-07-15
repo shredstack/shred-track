@@ -1,8 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { hyroxProfiles, hyroxStationAssessments } from "@/db/schema";
+import { hyroxProfiles, hyroxStationAssessments, users } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { getSessionUser } from "@/lib/session";
+import { fromHyroxGender, toHyroxGender } from "@/lib/gender";
+
+// Gender is canonical on users.gender (see src/lib/gender.ts). The HYROX
+// profile no longer stores its own gender — reads derive the "women"/"men"
+// side from users.gender and writes route the value back to users.gender.
+async function readAccountHyroxGender(userId: string) {
+  const [row] = await db
+    .select({ gender: users.gender })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  return toHyroxGender(row?.gender ?? null);
+}
 
 // GET /api/hyrox/profile — get user's HYROX profile
 export async function GET(req: NextRequest) {
@@ -24,7 +37,9 @@ export async function GET(req: NextRequest) {
     .from(hyroxStationAssessments)
     .where(eq(hyroxStationAssessments.profileId, profile.id));
 
-  return NextResponse.json({ ...profile, assessments });
+  const gender = await readAccountHyroxGender(user.id);
+
+  return NextResponse.json({ ...profile, gender, assessments });
 }
 
 // POST /api/hyrox/profile — create HYROX profile
@@ -39,13 +54,22 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "targetDivision is required" }, { status: 400 });
   }
 
+  // Gender is canonical on users.gender — route the HYROX "women"/"men" value
+  // there instead of storing it on the HYROX profile.
+  const accountGender = fromHyroxGender(body.gender);
+  if (accountGender) {
+    await db
+      .update(users)
+      .set({ gender: accountGender, updatedAt: new Date() })
+      .where(eq(users.id, user.id));
+  }
+
   try {
     const [profile] = await db
       .insert(hyroxProfiles)
       .values({
         userId: user.id,
         name: body.name || null,
-        gender: body.gender || null,
         preferredUnits: body.preferredUnits || "metric",
         targetDivision,
         nextRaceDate: body.nextRaceDate || null,
@@ -69,7 +93,9 @@ export async function POST(req: NextRequest) {
       })
       .returning();
 
-    return NextResponse.json(profile, { status: 201 });
+    const gender = await readAccountHyroxGender(user.id);
+
+    return NextResponse.json({ ...profile, gender }, { status: 201 });
   } catch (err: unknown) {
     // The postgres driver wraps constraint errors — check both the message
     // and the underlying cause for duplicate-key indicators.
@@ -101,11 +127,19 @@ export async function PUT(req: NextRequest) {
     return NextResponse.json({ error: "Profile not found. Create one first." }, { status: 404 });
   }
 
+  // Gender is canonical on users.gender — route it there, not to the HYROX row.
+  const accountGender = fromHyroxGender(body.gender);
+  if (accountGender) {
+    await db
+      .update(users)
+      .set({ gender: accountGender, updatedAt: new Date() })
+      .where(eq(users.id, user.id));
+  }
+
   const [updated] = await db
     .update(hyroxProfiles)
     .set({
       name: body.name ?? existing.name,
-      gender: body.gender ?? existing.gender,
       preferredUnits: body.preferredUnits ?? existing.preferredUnits,
       targetDivision: body.targetDivision ?? existing.targetDivision,
       nextRaceDate: body.nextRaceDate ?? existing.nextRaceDate,
@@ -131,5 +165,7 @@ export async function PUT(req: NextRequest) {
     .where(eq(hyroxProfiles.userId, user.id))
     .returning();
 
-  return NextResponse.json(updated);
+  const gender = await readAccountHyroxGender(user.id);
+
+  return NextResponse.json({ ...updated, gender });
 }

@@ -1479,6 +1479,8 @@ export const hyroxProfiles = pgTable("hyrox_profiles", {
   id: uuid("id").defaultRandom().primaryKey(),
   userId: uuid("user_id").unique().notNull().references(() => users.id),
   name: text("name"),
+  // DEPRECATED — gender is canonical on users.gender (see src/lib/gender.ts).
+  // No longer read or written; retained for reversibility of the backfill.
   gender: text("gender"),
   preferredUnits: text("preferred_units").default("metric"),
   targetDivision: text("target_division").notNull(),
