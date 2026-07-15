@@ -24,6 +24,7 @@ import {
   workoutSessions,
 } from "@/db/schema";
 import { and, desc, eq, gte, inArray, isNotNull, or, sql } from "drizzle-orm";
+import { normalizeAccountGender } from "@/lib/gender";
 import type {
   NotesComplaint,
   NotesExtraction,
@@ -589,7 +590,7 @@ export async function listScoresNeedingExtraction(
     .where(eq(users.id, userId))
     .limit(1);
 
-  const athleteGender = normalizeGender(athleteRow?.gender ?? null);
+  const athleteGender = normalizeAccountGender(athleteRow?.gender ?? null);
   const athleteBodyWeightLb =
     athleteRow?.bodyWeightLb != null ? Number(athleteRow.bodyWeightLb) : null;
 
@@ -793,13 +794,6 @@ export async function listScoresNeedingExtraction(
     out.push(candidate);
   }
   return out;
-}
-
-function normalizeGender(
-  raw: string | null
-): "male" | "female" | "other" | null {
-  if (raw === "male" || raw === "female" || raw === "other") return raw;
-  return null;
 }
 
 // Persist a single extraction. Idempotent on (score_id) — overwrites any

@@ -40,6 +40,7 @@ import {
   formatGenderedHeight,
 } from "@/lib/crossfit/prescription";
 import { useUserProfile } from "@/hooks/useProfile";
+import { normalizeAccountGender } from "@/lib/gender";
 import { useMovements } from "@/hooks/useMovements";
 import { useLogForCandidates } from "@/hooks/useFamily";
 import type {
@@ -928,12 +929,7 @@ export function ScoreEntry({
   // un-backfilled movement).
   const { data: movementLibrary = [] } = useMovements();
   const userBodyWeightLb = profile?.bodyWeightLb ?? null;
-  const gender =
-    profile?.gender === "male" ||
-    profile?.gender === "female" ||
-    profile?.gender === "other"
-      ? profile.gender
-      : null;
+  const gender = normalizeAccountGender(profile?.gender);
 
   // Show the vest UI whenever a vest is part of the prescription —
   // 'required' OR 'optional'. The athlete still picks whether they

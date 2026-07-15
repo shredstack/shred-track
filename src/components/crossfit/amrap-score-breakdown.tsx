@@ -5,6 +5,7 @@ import { ChevronRight, Check, X } from "lucide-react";
 import { decomposeAmrapScore } from "@/lib/crossfit/score-decomposition";
 import type { WorkoutPartDisplay, ScoreDisplay } from "@/types/crossfit";
 import { useUserProfile } from "@/hooks/useProfile";
+import { normalizeAccountGender, toScoreGender } from "@/lib/gender";
 
 interface AmrapScoreBreakdownProps {
   part: WorkoutPartDisplay;
@@ -16,43 +17,86 @@ interface AmrapScoreBreakdownProps {
  * decomposition isn't possible (no parsed shapes / non-AMRAP / no rounds).
  *
  * Defaults collapsed; tap the summary to expand. Works on the client only —
- * uses the user-profile query for gender resolution.
+ * uses the user-profile query (users.gender, the single source of truth) for
+ * gender resolution.
  */
 export function AmrapScoreBreakdown({ part, score }: AmrapScoreBreakdownProps) {
   const [open, setOpen] = useState(false);
   const { data: profile } = useUserProfile();
 
-  const gender = useMemo(() => {
-    if (profile?.gender === "male") return "M" as const;
-    if (profile?.gender === "female") return "F" as const;
-    return null;
-  }, [profile?.gender]);
+  // Canonical account gender → gendered-Rx side. "male"/"female" resolve
+  // directly; "other" is a *set* value with no binary Rx side, so we let the
+  // athlete pick which side to score against; a null profile is truly unset.
+  const accountGender = normalizeAccountGender(profile?.gender);
+  const baseSide = toScoreGender(profile?.gender); // "M" | "F" | null
+  const isOther = accountGender === "other";
+  const [pickedSide, setPickedSide] = useState<"M" | "F">("M");
+  const side = baseSide ?? (isOther ? pickedSide : null);
 
   const decomposed = useMemo(
-    () => decomposeAmrapScore(part, score, gender),
-    [part, score, gender]
+    () => decomposeAmrapScore(part, score, side),
+    [part, score, side]
   );
+
+  // Does the Rx actually differ by gender for this workout? Only then does the
+  // chosen/guessed side change the numbers — otherwise a picker or "set your
+  // gender" nudge would be pure noise. Compare the two sides' movement totals.
+  const genderMatters = useMemo(() => {
+    const m = decomposeAmrapScore(part, score, "M");
+    const f = decomposeAmrapScore(part, score, "F");
+    return (
+      JSON.stringify(m?.perMovementTotals) !==
+      JSON.stringify(f?.perMovementTotals)
+    );
+  }, [part, score]);
 
   if (!decomposed) return null;
   if (decomposed.rounds.length === 0) return null;
 
+  // Truly unset (no profile gender) and the numbers depend on it → nudge.
+  // Gate on the profile having loaded so we don't flash the nudge mid-fetch.
+  const showUnsetNudge = !!profile && side == null && genderMatters;
+  // Non-binary gender and the numbers depend on the side → let them pick.
+  const showSidePicker = isOther && genderMatters;
+
   return (
     <div className="rounded-md border border-white/[0.04] bg-white/[0.01]">
-      <button
-        type="button"
-        onClick={() => setOpen((o) => !o)}
-        className="flex w-full items-center gap-1 px-2.5 py-1.5 text-left text-[11px] text-muted-foreground hover:text-foreground"
-      >
-        <ChevronRight
-          className={`size-3 transition-transform ${open ? "rotate-90" : ""}`}
-        />
-        Round breakdown
-        {decomposed.genderUncertain && (
-          <span className="ml-1 text-[10px] text-amber-400/80">
-            (gender unset — using fallback)
+      <div className="flex w-full items-center gap-1 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+        <button
+          type="button"
+          onClick={() => setOpen((o) => !o)}
+          className="flex flex-1 items-center gap-1 text-left hover:text-foreground"
+        >
+          <ChevronRight
+            className={`size-3 transition-transform ${open ? "rotate-90" : ""}`}
+          />
+          Round breakdown
+          {showUnsetNudge && (
+            <span className="ml-1 text-[10px] text-amber-400/80">
+              (set your gender for an accurate breakdown — using men&rsquo;s Rx)
+            </span>
+          )}
+        </button>
+        {showSidePicker && (
+          <span className="flex shrink-0 items-center gap-1 text-[10px]">
+            <span className="text-muted-foreground/70">Rx side</span>
+            {(["F", "M"] as const).map((s) => (
+              <button
+                key={s}
+                type="button"
+                onClick={() => setPickedSide(s)}
+                className={`rounded px-1.5 py-0.5 font-mono transition-colors ${
+                  pickedSide === s
+                    ? "bg-white/10 text-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {s}
+              </button>
+            ))}
           </span>
         )}
-      </button>
+      </div>
       {open && (
         <div className="space-y-1 border-t border-white/[0.04] px-2.5 py-2 text-[11px]">
           {decomposed.rounds.map((r) => (
