@@ -333,7 +333,22 @@ function isDirectOneRmTest(row: RawSetRow): boolean {
 
 function pickDirectTestWeight(row: RawSetRow): number | null {
   if (row.setEntries.length > 0) {
-    return Math.max(...row.setEntries.map((e) => e.weight));
+    // Prefer sets actually completed at a single rep — that's the true 1RM
+    // test result. A set logged at reps === 0 is a FAILED lift and must never
+    // count as a test weight (otherwise a missed top single is reported as a
+    // new max). Fall back to the heaviest *completed* set (reps !== 0) when no
+    // explicit single exists, so a 1-rep-prescription row still yields a value.
+    const singles = row.setEntries.filter((e) => e.reps === 1 && e.weight > 0);
+    if (singles.length > 0) {
+      return Math.max(...singles.map((e) => e.weight));
+    }
+    const completed = row.setEntries.filter(
+      (e) => e.reps !== 0 && e.weight > 0
+    );
+    if (completed.length > 0) {
+      return Math.max(...completed.map((e) => e.weight));
+    }
+    return null;
   }
   if (row.actualWeight != null && row.actualWeight > 0) {
     return row.actualWeight;

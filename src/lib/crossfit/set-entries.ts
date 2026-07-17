@@ -68,9 +68,12 @@ export function prescribedRepsForSet(
 // The heaviest set that COUNTS as a load score: the top working set whose
 // logged reps met its prescription. A set with no logged reps is assumed to
 // have hit the prescription — the UI only stores per-set reps when the athlete
-// overrides them (e.g. a missed final rep). When the scheme is unknown every
-// set counts (we can't judge). If no set met its prescription (every set fell
-// short), falls back to the overall heaviest set so a score is still produced.
+// overrides them (e.g. a missed final rep). A set logged with `reps === 0` is
+// a FAILED lift — the athlete couldn't complete a single rep at that weight —
+// so it never counts toward the score (nor the fallback), regardless of the
+// scheme. When the scheme is unknown every completed set counts (we can't
+// judge). If no set met its prescription (every set fell short), falls back to
+// the overall heaviest COMPLETED set so a score is still produced.
 export function qualifyingTopSetWeight(
   entries: SetEntry[],
   repScheme?: string | null
@@ -78,6 +81,8 @@ export function qualifyingTopSetWeight(
   let qualifyingMax = 0;
   let overallMax = 0;
   entries.forEach((e, i) => {
+    // A failed rep (reps === 0) is not a lift — exclude it entirely.
+    if (e.reps === 0) return;
     if (e.weight > overallMax) overallMax = e.weight;
     const prescribed = prescribedRepsForSet(repScheme, i);
     const metPrescription =
