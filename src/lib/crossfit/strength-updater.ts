@@ -22,6 +22,7 @@ import { db } from "@/db";
 import {
   athleteMovementStrength,
   crossfitWorkoutMovements,
+  crossfitWorkoutParts,
   movements,
   scoreMovementDetails,
   scores,
@@ -119,6 +120,7 @@ async function collectQualifyingSets(
       rpe: scores.rpe,
       bodyweightLbAtScore: scores.bodyweightLbAtScore,
       createdAt: scores.createdAt,
+      partStructure: crossfitWorkoutParts.structure,
     })
     .from(scoreMovementDetails)
     .innerJoin(scores, eq(scores.id, scoreMovementDetails.scoreId))
@@ -128,6 +130,12 @@ async function collectQualifyingSets(
         crossfitWorkoutMovements.id,
         scoreMovementDetails.crossfitWorkoutMovementId
       )
+    )
+    // A complex's load is capped by its hardest element, so its per-set weight
+    // is not a clean strength signal for the anchor movement — exclude it.
+    .leftJoin(
+      crossfitWorkoutParts,
+      eq(crossfitWorkoutParts.id, crossfitWorkoutMovements.crossfitWorkoutPartId)
     )
     .where(
       and(
@@ -142,6 +150,9 @@ async function collectQualifyingSets(
   const major = isMajorLift(meta.canonicalName);
 
   for (const r of rows) {
+    // Skip complex sets — the weight is limited by the hardest movement in the
+    // complex, not the anchor, so it would misrepresent the anchor's strength.
+    if (r.partStructure === "complex") continue;
     const bw = r.bodyweightLbAtScore != null ? Number(r.bodyweightLbAtScore) : null;
     const rpe = r.rpe != null ? Number(r.rpe) : null;
     const setEntries = (r.setEntries as SetEntry[] | null) ?? null;

@@ -31,6 +31,7 @@ import {
 } from "@/components/ui/select";
 import { Save, Trophy, Shield, AlertTriangle, Loader2 } from "lucide-react";
 import { SetWeightBreakdown } from "@/components/crossfit/set-weight-breakdown";
+import { qualifyingTopSetWeight } from "@/lib/crossfit/set-entries";
 import {
   formatSecondsAsClock,
   parseDurationToSeconds,
@@ -1076,7 +1077,11 @@ export function ScoreEntry({
             const rpe = parseFloat(draft.rpe);
             return {
               weight,
-              ...(Number.isFinite(reps) && reps > 0 ? { reps } : {}),
+              // Keep reps whenever a non-negative count was logged. `reps === 0`
+              // is meaningful — it marks a FAILED lift at that weight (the
+              // athlete couldn't complete a rep), which downstream scoring and
+              // rep-max logic must exclude rather than treat as a hit.
+              ...(Number.isFinite(reps) && reps >= 0 ? { reps } : {}),
               ...(Number.isFinite(rpe) && rpe >= 1 && rpe <= 10 ? { rpe } : {}),
             };
           })
@@ -1240,14 +1245,30 @@ export function ScoreEntry({
           break;
         case "for_load": {
           const explicit = st.weightLbs ? parseFloat(st.weightLbs) : undefined;
+          // The score is the heaviest set that met its prescription — a set
+          // logged below its prescribed reps (or a reps=0 failure) doesn't
+          // count as the top-set load. Mirror the server's
+          // qualifyingTopSetWeight per movement so the optimistic value the
+          // client shows matches what the API recomputes and stores.
           const maxFromSets = Math.max(
             0,
-            ...scalings.flatMap((s) => (s.setEntries ?? []).map((e) => e.weight))
+            ...scalings.map((s, i) => {
+              if (!s.setEntries || s.setEntries.length === 0) return 0;
+              // A complex has no meaningful per-set rep prescription (its reps
+              // axis is "complexes completed", default 1), so score it purely
+              // on completion — heaviest set with reps !== 0. Per-movement
+              // for_load uses the real per-set scheme.
+              const mov = part.movements[i];
+              const scheme = isComplexPart
+                ? null
+                : mov?.prescribedReps || part.repScheme || null;
+              return qualifyingTopSetWeight(s.setEntries, scheme);
+            })
           );
           // Set entries are the canonical record of what was lifted, so their
-          // max wins. The explicit field isn't editable when per-set inputs
-          // render (loadMovements.length > 0); on edit it gets seeded from
-          // the prior save and would otherwise mask a lowered max.
+          // qualifying max wins. The explicit field isn't editable when per-set
+          // inputs render (loadMovements.length > 0); on edit it gets seeded
+          // from the prior save and would otherwise mask a lowered max.
           score.weightLbs = maxFromSets > 0 ? maxFromSets : explicit;
           break;
         }
@@ -1713,8 +1734,15 @@ export function ScoreEntry({
           const displayEntries: SetEntry[] = Array.from(
             { length: sets },
             (_, i) => {
-              const w = drafts[i] ? parseFloat(drafts[i].weight) : NaN;
-              return Number.isFinite(w) && w > 0 ? { weight: w } : { weight: 0 };
+              const d = drafts[i];
+              const w = d ? parseFloat(d.weight) : NaN;
+              if (!Number.isFinite(w) || w <= 0) return { weight: 0 };
+              // A complex set is one trip through the bar; reps = complexes
+              // completed (default 1). A typed 0 marks a failed attempt at that
+              // weight — keep it so the breakdown/score exclude it.
+              const typedReps = d ? parseInt(d.reps, 10) : NaN;
+              const reps = Number.isFinite(typedReps) ? typedReps : 1;
+              return { weight: w, reps };
             }
           );
           return (
@@ -1722,7 +1750,7 @@ export function ScoreEntry({
               <Label className="text-xs font-medium">
                 Set weights
                 <span className="ml-1 font-normal text-muted-foreground">
-                  · one weight per set — the bar doesn&apos;t come down
+                  · one weight per set — enter 0 reps on a set you failed
                 </span>
               </Label>
               <div
@@ -1744,12 +1772,31 @@ export function ScoreEntry({
                             anchor.id,
                             i,
                             "weight",
-                            e.target.value
+                            e.target.value,
+                            1
                           )
                         }
                         placeholder={`Set ${i + 1}`}
                         className="h-8 text-xs font-mono text-center"
                         aria-label={`Set ${i + 1} weight`}
+                      />
+                      <Input
+                        type="number"
+                        min={0}
+                        value={draft?.reps ?? ""}
+                        onChange={(e) =>
+                          updateSetEntry(
+                            activePart.id,
+                            anchor.id,
+                            i,
+                            "reps",
+                            e.target.value,
+                            1
+                          )
+                        }
+                        placeholder="reps"
+                        className="h-6 text-[10px] font-mono text-center text-muted-foreground"
+                        aria-label={`Set ${i + 1} complexes completed`}
                       />
                       <Input
                         type="number"
@@ -1763,7 +1810,8 @@ export function ScoreEntry({
                             anchor.id,
                             i,
                             "rpe",
-                            e.target.value
+                            e.target.value,
+                            1
                           )
                         }
                         placeholder="RPE"
@@ -1774,7 +1822,7 @@ export function ScoreEntry({
                   );
                 })}
               </div>
-              <SetWeightBreakdown entries={displayEntries} />
+              <SetWeightBreakdown entries={displayEntries} repsPerSet={1} />
             </div>
           );
         }
@@ -1801,7 +1849,10 @@ export function ScoreEntry({
                     const w = d ? parseFloat(d.weight) : NaN;
                     if (!Number.isFinite(w) || w <= 0) return { weight: 0 };
                     const typedReps = d ? parseInt(d.reps, 10) : NaN;
-                    const reps = Number.isFinite(typedReps) && typedReps > 0
+                    // A typed 0 is a failed lift — keep it as 0 so the
+                    // breakdown excludes it from the max/e1RM. Only fall back
+                    // to the prescription when reps were left blank.
+                    const reps = Number.isFinite(typedReps)
                       ? typedReps
                       : prescribedRepsForSet(movScheme, i) ?? fallbackRepsPerSet;
                     return { weight: w, reps };

@@ -212,6 +212,42 @@ describe("classifyRepMaxSets", () => {
     expect(result.size).toBe(1);
   });
 
+  it("excludes a failed rep (reps: 0) from every rep-max bucket", () => {
+    // Sarah's case: 3-3-2-2-1-1-1-1 ladder, heaviest final single failed.
+    const setEntries: SetEntry[] = [
+      { weight: 155, reps: 3 },
+      { weight: 175, reps: 2 },
+      { weight: 205, reps: 1 },
+      { weight: 225, reps: 0 }, // failed at 225 — must not become the 1RM
+    ];
+    const result = classifyRepMaxSets({
+      ...baseInput,
+      setEntries,
+      partRepScheme: "3-3-2-2-1-1-1-1",
+    });
+    expect(result.get(1)).toBe(205);
+    expect(result.get(2)).toBe(175);
+    expect(result.get(3)).toBe(155);
+    expect(result.size).toBe(3);
+  });
+
+  it("routes a set completed below prescription to its actual rep target", () => {
+    // Prescribed 3-3-3-3; final set only made 2 reps → a valid 2RM, not a 3RM.
+    const setEntries: SetEntry[] = [
+      { weight: 185, reps: 3 },
+      { weight: 195, reps: 3 },
+      { weight: 205, reps: 3 },
+      { weight: 215, reps: 2 },
+    ];
+    const result = classifyRepMaxSets({
+      ...baseInput,
+      setEntries,
+      partRepScheme: "3-3-3-3",
+    });
+    expect(result.get(3)).toBe(205);
+    expect(result.get(2)).toBe(215);
+  });
+
   it("legacy fallback: classifies scores.weightLbs by a uniform prescription when no set entries", () => {
     const result = classifyRepMaxSets({
       ...baseInput,

@@ -302,6 +302,7 @@ export async function POST(req: NextRequest) {
   // Part-level rep scheme, used to decide which sets count toward a for_load
   // top-set score (a set logged below its prescribed reps doesn't count).
   let partRepScheme: string | null = null;
+  let partStructure: string | null = null;
   if (crossfitWorkoutPartId) {
     const [partRow] = await db
       .select({
@@ -309,11 +310,13 @@ export async function POST(req: NextRequest) {
         rounds: crossfitWorkoutParts.rounds,
         roundScoreAggregation: crossfitWorkoutParts.roundScoreAggregation,
         repScheme: crossfitWorkoutParts.repScheme,
+        structure: crossfitWorkoutParts.structure,
       })
       .from(crossfitWorkoutParts)
       .where(eq(crossfitWorkoutParts.id, crossfitWorkoutPartId))
       .limit(1);
     partRepScheme = partRow?.repScheme ?? null;
+    partStructure = partRow?.structure ?? null;
     const result = validateAndAggregateRoundDurations(partRow, body);
     if (!result.ok) {
       return NextResponse.json({ error: result.error }, { status: result.status });
@@ -368,10 +371,15 @@ export async function POST(req: NextRequest) {
       const setMax = Math.max(
         0,
         ...detailsWithSets.map((d) => {
+          // A complex is scored purely on completion (heaviest set with
+          // reps !== 0) — its per-set reps count "complexes completed", not a
+          // rep target, so we don't judge it against a prescription.
           const scheme =
-            (d.workoutMovementId
-              ? schemeByMovement.get(d.workoutMovementId)
-              : null) ?? partRepScheme;
+            partStructure === "complex"
+              ? null
+              : ((d.workoutMovementId
+                  ? schemeByMovement.get(d.workoutMovementId)
+                  : null) ?? partRepScheme);
           return qualifyingTopSetWeight(d.setEntries!, scheme);
         })
       );

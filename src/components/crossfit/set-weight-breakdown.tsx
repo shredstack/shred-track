@@ -38,9 +38,11 @@ export function SetWeightBreakdown({
 
   // The "best" set for e1RM is the one whose Brzycki estimate is highest —
   // not just the heaviest weight. A 225×5 beats a 245×2 for predicting 1RM.
+  // A failed set (reps === 0) is not a strength signal, so it's skipped.
   let bestE1rm = 0;
   let bestEntry: SetEntry | null = null;
   for (const e of nonZero) {
+    if (e.reps === 0) continue;
     const reps = e.reps ?? repsPerSet ?? 1;
     const est = brzyckiE1RM(e.weight, reps);
     if (est > bestE1rm) {
@@ -62,23 +64,30 @@ export function SetWeightBreakdown({
       <div className="flex items-center gap-1 font-mono">
         {entries.map((e, i) => {
           const isBest = bestEntry === e && e.weight > 0;
+          const failed = e.reps === 0 && e.weight > 0;
           return (
             <span key={i} className="flex items-center gap-1">
               {i > 0 && <span className="text-muted-foreground/60">→</span>}
               <span
                 className={
-                  isBest
-                    ? "font-semibold text-primary"
-                    : e.weight > 0
-                      ? "text-foreground"
-                      : "text-muted-foreground/50"
+                  failed
+                    ? "text-muted-foreground/60 line-through decoration-destructive/70"
+                    : isBest
+                      ? "font-semibold text-primary"
+                      : e.weight > 0
+                        ? "text-foreground"
+                        : "text-muted-foreground/50"
                 }
               >
                 {e.weight > 0 ? e.weight : "—"}
-                {repsVary && e.reps != null && e.weight > 0 && (
-                  <span className="text-muted-foreground/70">×{e.reps}</span>
+                {failed ? (
+                  <span className="ml-0.5 no-underline text-destructive/80">✕</span>
+                ) : (
+                  repsVary && e.reps != null && e.weight > 0 && (
+                    <span className="text-muted-foreground/70">×{e.reps}</span>
+                  )
                 )}
-                {e.rpe != null && e.weight > 0 && (
+                {e.rpe != null && e.weight > 0 && !failed && (
                   <span className="text-muted-foreground/70">@{e.rpe}</span>
                 )}
               </span>

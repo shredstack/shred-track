@@ -7,7 +7,7 @@ import {
   scoreMovementDetails,
   workoutSessions,
 } from "@/db/schema";
-import { eq, and } from "drizzle-orm";
+import { eq, and, inArray } from "drizzle-orm";
 import { getSessionUser } from "@/lib/session";
 import {
   normalizeSetEntries,
@@ -19,6 +19,7 @@ import type { SetEntry } from "@/types/crossfit";
 import { computeScoreEstimate } from "@/lib/calories/orchestrator";
 import { workingWeightFromSetData } from "@/lib/calories/one-rep-max";
 import { buildAppleHealthMetadata } from "@/lib/apple-health/build-metadata";
+import { refreshStrengthForMovement } from "@/lib/crossfit/strength-updater";
 
 interface MovementDetailInput {
   workoutMovementId: string;
@@ -76,13 +77,18 @@ export async function PUT(
     if (detailsWithSets.length > 0) {
       const schemeByMovement = new Map<string, string | null>();
       let partRepScheme: string | null = null;
+      let partStructure: string | null = null;
       if (existing.crossfitWorkoutPartId) {
         const [partRow] = await db
-          .select({ repScheme: crossfitWorkoutParts.repScheme })
+          .select({
+            repScheme: crossfitWorkoutParts.repScheme,
+            structure: crossfitWorkoutParts.structure,
+          })
           .from(crossfitWorkoutParts)
           .where(eq(crossfitWorkoutParts.id, existing.crossfitWorkoutPartId))
           .limit(1);
         partRepScheme = partRow?.repScheme ?? null;
+        partStructure = partRow?.structure ?? null;
         const movs = await db
           .select({
             id: crossfitWorkoutMovements.id,
@@ -102,10 +108,14 @@ export async function PUT(
       const setMax = Math.max(
         0,
         ...detailsWithSets.map((d) => {
+          // A complex scores on completion (heaviest set with reps !== 0), not
+          // against a per-set prescription — see scores/route.ts.
           const scheme =
-            (d.workoutMovementId
-              ? schemeByMovement.get(d.workoutMovementId)
-              : null) ?? partRepScheme;
+            partStructure === "complex"
+              ? null
+              : ((d.workoutMovementId
+                  ? schemeByMovement.get(d.workoutMovementId)
+                  : null) ?? partRepScheme);
           return qualifyingTopSetWeight(d.setEntries!, scheme);
         })
       );
@@ -328,6 +338,37 @@ export async function PUT(
   });
 
   await invalidateCrossfitInsightsCache(user.id);
+
+  // Refresh the athlete_movement_strength cache for every (user, movement)
+  // touched by this edit — editing a set's reps (e.g. marking a failed lift
+  // as reps=0, or correcting a rep count) must update the estimated 1RM the
+  // same way logging a fresh score does. Best-effort: a failure here must not
+  // block the response, and the nightly Inngest sweep is the safety net.
+  if (normalizedDetails) {
+    try {
+      const cwmIds = normalizedDetails
+        .map((d) => d.workoutMovementId)
+        .filter((mid): mid is string => !!mid);
+      if (cwmIds.length > 0) {
+        const movementRows = await db
+          .selectDistinct({ movementId: crossfitWorkoutMovements.movementId })
+          .from(crossfitWorkoutMovements)
+          .where(inArray(crossfitWorkoutMovements.id, cwmIds));
+        const results = await Promise.allSettled(
+          movementRows.map((m) =>
+            refreshStrengthForMovement(user.id, m.movementId)
+          )
+        );
+        for (const r of results) {
+          if (r.status === "rejected") {
+            console.error("[strength] refresh failed for score PUT", r.reason);
+          }
+        }
+      }
+    } catch (err) {
+      console.error("[strength] refresh failed for score PUT", err);
+    }
+  }
 
   // Apple Health metadata — only useful when the score hasn't been pushed
   // yet (the client guards on `appleHealthWorkoutUuid`, but no point
