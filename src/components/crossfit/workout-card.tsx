@@ -164,9 +164,9 @@ function ScoreRow({
 
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-2 rounded-lg bg-emerald-500/5 border border-emerald-500/10 px-3 py-2">
-        <CheckCircle2 className="size-4 text-emerald-400" />
-        <span className="font-mono text-sm font-bold text-foreground">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-emerald-500/5 border border-emerald-500/10 px-3 py-2">
+        <CheckCircle2 className="size-4 shrink-0 text-emerald-400" />
+        <span className="whitespace-nowrap font-mono text-sm font-bold text-foreground">
           {scoreDisplay}
         </span>
         <Badge

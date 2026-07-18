@@ -69,7 +69,7 @@ export function CalorieBadge({
         onClick={(e) => e.stopPropagation()}
         aria-label={`Estimated calories: ${display}. Tap for details.`}
         className={cn(
-          "inline-flex items-center gap-1 rounded-full border border-orange-500/30 bg-orange-500/10 px-2 py-0.5 text-[11px] font-medium text-orange-200 transition-colors hover:bg-orange-500/15 active:bg-orange-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/40",
+          "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-orange-500/30 bg-orange-500/10 px-2 py-0.5 text-[11px] font-medium text-orange-200 transition-colors hover:bg-orange-500/15 active:bg-orange-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/40",
           className
         )}
       >
