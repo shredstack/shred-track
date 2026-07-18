@@ -61,12 +61,12 @@ export function SetWeightBreakdown({
 
   return (
     <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-xs ${className ?? ""}`}>
-      <div className="flex items-center gap-1 font-mono">
+      <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5 font-mono">
         {entries.map((e, i) => {
           const isBest = bestEntry === e && e.weight > 0;
           const failed = e.reps === 0 && e.weight > 0;
           return (
-            <span key={i} className="flex items-center gap-1">
+            <span key={i} className="flex items-center gap-1 whitespace-nowrap">
               {i > 0 && <span className="text-muted-foreground/60">→</span>}
               <span
                 className={
@@ -95,7 +95,7 @@ export function SetWeightBreakdown({
           );
         })}
       </div>
-      <span className="text-muted-foreground">
+      <span className="whitespace-nowrap text-muted-foreground">
         max {max} {unit}
         {bestE1rm > max && ` · e1RM ~${bestE1rm} ${unit}`}
       </span>
