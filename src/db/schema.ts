@@ -368,6 +368,12 @@ export const movements = pgTable(
     category: text("category").notNull(), // barbell | dumbbell | kettlebell | gymnastics | bodyweight | monostructural | accessory | other
     isWeighted: boolean("is_weighted").default(false).notNull(),
     is1rmApplicable: boolean("is_1rm_applicable").default(false).notNull(),
+    // Endurance-PR trackable — the time-PR counterpart to is1rmApplicable.
+    // Set on monostructural movements (Run, Row, SkiErg, Bike) that carry a
+    // "fastest time per distance" benchmark. See endurance-benchmarks.ts.
+    isEnduranceBenchmark: boolean("is_endurance_benchmark")
+      .default(false)
+      .notNull(),
     metricType: text("metric_type").default("reps").notNull(), // 'reps' | 'weight' | 'calories' | 'distance' | 'duration' (legacy single value; superseded by supportedMetricTypes for new code paths)
     // All metric types this movement can be scored in. The user picks one
     // per workout instance via workout_movements.metric_type. Drives the
@@ -1142,6 +1148,15 @@ export const crossfitWorkouts = pgTable(
       () => movements.id,
       { onDelete: "cascade" }
     ),
+    // Anchor for an endurance benchmark — one system template per
+    // monostructural movement (Run, Row, SkiErg, Bike). The distance/time
+    // "fastest per distance" views are derived at query time from for_time /
+    // timed_rounds history plus bridged HYROX station benchmarks. Endurance
+    // analogue of weightliftingMovementId. See endurance-benchmarks.ts.
+    enduranceMovementId: uuid("endurance_movement_id").references(
+      () => movements.id,
+      { onDelete: "cascade" }
+    ),
     // Scope. System templates have both null; non-system have exactly one set.
     createdBy: uuid("created_by").references(() => users.id),
     communityId: uuid("community_id").references(() => communities.id, {
@@ -1210,6 +1225,12 @@ export const crossfitWorkouts = pgTable(
     index("crossfit_workouts_weightlifting_movement_idx")
       .on(table.weightliftingMovementId)
       .where(sql`weightlifting_movement_id is not null`),
+    uniqueIndex("crossfit_workouts_endurance_movement_unique")
+      .on(table.enduranceMovementId)
+      .where(sql`endurance_movement_id is not null`),
+    index("crossfit_workouts_endurance_movement_idx")
+      .on(table.enduranceMovementId)
+      .where(sql`endurance_movement_id is not null`),
   ]
 );
 

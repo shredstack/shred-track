@@ -1,8 +1,61 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { hyroxStationBenchmarks } from "@/db/schema";
-import { eq, desc } from "drizzle-orm";
+import { hyroxStationBenchmarks, movements } from "@/db/schema";
+import { and, eq, desc, inArray } from "drizzle-orm";
 import { getSessionUser } from "@/lib/session";
+import {
+  deriveEnduranceEfforts,
+  enduranceKindForMovement,
+  KIND_TO_HYROX_STATION,
+} from "@/lib/crossfit/endurance-benchmarks";
+
+// Bridge CrossFit endurance efforts (row / ski erg logged in the CrossFit
+// portal) into synthetic HYROX station benchmark rows so the HYROX best-times
+// view picks them up. Only the canonical 1 km station distance is bridged —
+// that's the actual HYROX station distance, so a 2 k/5 k row doesn't muddy the
+// "Rowing" best time. These rows are read-only in the UI (no sourceRaceId, a
+// "crossfit" source label) and never persisted.
+async function crossfitDerivedStationRows(userId: string) {
+  const enduranceMovements = await db
+    .select({
+      id: movements.id,
+      canonicalName: movements.canonicalName,
+    })
+    .from(movements)
+    .where(
+      and(
+        eq(movements.isEnduranceBenchmark, true),
+        inArray(movements.canonicalName, ["Row", "SkiErg"])
+      )
+    );
+
+  const rows: Array<typeof hyroxStationBenchmarks.$inferSelect> = [];
+  for (const mv of enduranceMovements) {
+    const kind = enduranceKindForMovement(mv.canonicalName);
+    if (!kind) continue;
+    const station = KIND_TO_HYROX_STATION[kind];
+    if (!station) continue;
+    const efforts = await deriveEnduranceEfforts(db, userId, mv.id, kind);
+    for (const e of efforts) {
+      if (e.distanceMeters !== 1000) continue; // canonical HYROX station distance
+      rows.push({
+        id: `cf:${e.scoreId}`,
+        userId,
+        station,
+        timeSeconds: e.timeSeconds,
+        distanceMeters: e.distanceMeters,
+        reps: null,
+        weightKg: null,
+        weightLabel: null,
+        loggedAt: new Date(e.createdAt),
+        source: "crossfit",
+        notes: e.notes,
+        sourceRaceId: null,
+      });
+    }
+  }
+  return rows;
+}
 
 // GET /api/hyrox/benchmarks — get user's station benchmarks
 export async function GET(req: NextRequest) {
@@ -11,21 +64,24 @@ export async function GET(req: NextRequest) {
 
   const station = req.nextUrl.searchParams.get("station");
 
-  const query = station
-    ? db
-        .select()
-        .from(hyroxStationBenchmarks)
-        .where(eq(hyroxStationBenchmarks.userId, user.id))
-        // Filter by station if provided
-    : db
-        .select()
-        .from(hyroxStationBenchmarks)
-        .where(eq(hyroxStationBenchmarks.userId, user.id));
+  const [stored, derived] = await Promise.all([
+    db
+      .select()
+      .from(hyroxStationBenchmarks)
+      .where(eq(hyroxStationBenchmarks.userId, user.id))
+      .orderBy(desc(hyroxStationBenchmarks.loggedAt))
+      .limit(100),
+    crossfitDerivedStationRows(user.id),
+  ]);
 
-  const rows = await query.orderBy(desc(hyroxStationBenchmarks.loggedAt)).limit(100);
+  const merged = [...stored, ...derived].sort(
+    (a, b) => b.loggedAt.getTime() - a.loggedAt.getTime()
+  );
 
   // If station filter, apply in-memory (simpler than building dynamic and())
-  const filtered = station ? rows.filter((r) => r.station === station) : rows;
+  const filtered = station
+    ? merged.filter((r) => r.station === station)
+    : merged;
 
   return NextResponse.json(filtered);
 }

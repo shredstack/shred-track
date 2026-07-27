@@ -8,7 +8,11 @@ import type {
   ScoreAggregation,
   VestRequirement,
 } from "@/types/crossfit";
-import type { CreatePartInput } from "@/hooks/useWorkouts";
+import {
+  wireWorkoutToDisplay,
+  type CreatePartInput,
+  type WireWorkout,
+} from "@/hooks/useWorkouts";
 
 // Sessions the athlete creates by entering a benchmark result directly on
 // the benchmark screen are stamped with this source so history can tell
@@ -246,6 +250,102 @@ export function useLogRepMaxBenchmark() {
       queryClient.invalidateQueries({ queryKey: ["workouts"] });
       queryClient.invalidateQueries({ queryKey: ["benchmarks"] });
       queryClient.invalidateQueries({ queryKey: ["benchmark-history"] });
+    },
+  });
+}
+
+// Log an endurance time directly from the benchmark screen: the athlete enters
+// a time for a chosen distance and we record a completed for_time attempt in
+// one shot.
+//
+// Two writes:
+//   1. POST /api/workouts — a single-movement for_time session on the chosen
+//      date, with the movement's prescribed distance set to the bucket (e.g.
+//      "1600m"). Endurance history rolls up by movement across single-movement
+//      for_time parts, so this attempt is picked up without a write-time
+//      auto-link.
+//   2. POST /api/scores — the time as timeSeconds on that part.
+//
+// Row / ski erg efforts logged this way also surface in the HYROX portal at
+// the 1 km bucket (the station bridge in endurance-benchmarks.ts).
+export function useLogEnduranceBenchmark() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (data: {
+      movementId: string;
+      movementName: string;
+      distanceMeters: number;
+      distanceLabel: string;
+      timeSeconds: number;
+      workoutDate: string;
+    }) => {
+      const distanceText = `${data.distanceMeters}m`;
+      const workoutRes = await fetch("/api/workouts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: `${data.movementName} ${data.distanceLabel}`,
+          workoutDate: data.workoutDate,
+          source: MANUAL_BENCHMARK_SOURCE,
+          parts: [
+            {
+              workoutType: "for_time",
+              movements: [
+                {
+                  movementId: data.movementId,
+                  prescribedDistanceMale: distanceText,
+                  prescribedDistanceFemale: distanceText,
+                },
+              ],
+            },
+          ],
+        }),
+      });
+      if (!workoutRes.ok) {
+        const err = await workoutRes.json().catch(() => null);
+        throw new Error(err?.error || "Failed to log benchmark");
+      }
+      const session = await workoutRes.json();
+      const sessionId: string | undefined = session?.id;
+      if (!sessionId) throw new Error("Failed to log benchmark");
+
+      // The created session materializes one part; fetch it to attach the
+      // score. Reuse the same wire→display transform the benchmarks page uses.
+      const partsRes = await fetch(`/api/workouts/${sessionId}`);
+      if (!partsRes.ok) {
+        void fetch(`/api/workouts/${sessionId}`, { method: "DELETE" });
+        throw new Error("Failed to log benchmark");
+      }
+      const wire = (await partsRes.json()) as WireWorkout;
+      const partId: string | undefined = wireWorkoutToDisplay(wire).parts[0]?.id;
+      if (!partId) {
+        void fetch(`/api/workouts/${sessionId}`, { method: "DELETE" });
+        throw new Error("Failed to log benchmark");
+      }
+
+      const scoreRes = await fetch("/api/scores", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          workoutId: sessionId,
+          workoutPartId: partId,
+          division: "rx",
+          timeSeconds: data.timeSeconds,
+        }),
+      });
+      if (!scoreRes.ok) {
+        const err = await scoreRes.json().catch(() => null);
+        void fetch(`/api/workouts/${sessionId}`, { method: "DELETE" });
+        throw new Error(err?.error || "Failed to log benchmark");
+      }
+      return scoreRes.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["workouts"] });
+      queryClient.invalidateQueries({ queryKey: ["benchmarks"] });
+      queryClient.invalidateQueries({ queryKey: ["benchmark-history"] });
+      queryClient.invalidateQueries({ queryKey: ["hyrox-station-benchmarks"] });
     },
   });
 }
