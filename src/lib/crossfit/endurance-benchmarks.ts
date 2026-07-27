@@ -27,6 +27,7 @@ import {
   crossfitWorkoutParts,
   crossfitWorkouts,
   hyroxStationBenchmarks,
+  movements,
   scores,
   workoutSessions,
 } from "@/db/schema";
@@ -139,7 +140,9 @@ export async function deriveEnduranceEfforts(
   if (rows.length === 0) return [];
 
   // Exclude multi-movement parts: the part's time is only attributable to this
-  // movement when it is the sole movement on the part.
+  // movement when it is the sole movement on the part. This count query is
+  // deliberately NOT filtered by movementId — it counts EVERY movement on each
+  // candidate part so a part carrying our movement plus any other is rejected.
   const partIds = [...new Set(rows.map((r) => r.partId))];
   const countRows = await tx
     .select({
@@ -451,6 +454,15 @@ export async function ensureEnduranceBenchmark(
     movementId: movement.id,
     orderIndex: 0,
   });
+
+  // Flag the movement so the browse guard in GET /api/benchmarks (which filters
+  // on isEnduranceBenchmark) surfaces this template. Setting it here — rather
+  // than only in the seed — keeps the invariant "a benchmark template exists ⇒
+  // its movement is flagged" true for every caller of this helper.
+  await tx
+    .update(movements)
+    .set({ isEnduranceBenchmark: true })
+    .where(eq(movements.id, movement.id));
 
   return templateId;
 }

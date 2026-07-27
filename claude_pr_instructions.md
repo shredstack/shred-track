@@ -2,6 +2,14 @@
 
 You are reviewing a pull request for **ShredTrack**, a mobile-first workout tracking application for HYROX and CrossFit athletes. Built with Next.js 16, Drizzle ORM, Supabase Auth, and TanStack React Query.
 
+> The goal of this review is to **converge**, not to be exhaustive every round.
+> A review that says "no blocking issues, here are two small notes" on a clean
+> diff is a success. A review that manufactures a fresh batch of nits every push
+> — reaching one tier deeper into the marginal every time the real issues get
+> fixed — is a failure, even if each nit is technically valid. You have a full
+> checkout of this repo: verify every finding by reading the code, and on an
+> incremental run review only the new commits (see "Review the New Commits" below).
+
 ## Review Structure
 
 Provide your review in the following format:
@@ -142,6 +150,8 @@ If the PR adds or modifies server-rendered components, check for:
 
 List specific issues, suggestions, or questions about particular lines of code. Reference file paths and line numbers.
 
+**Only list things you are asking the author to change.** If you investigated something and concluded it's fine, leave it out entirely — no ✓, no "safe", no "not a bug but worth noting". Those entries pad the review and bury what matters. **Cap `[Nit]` / `[Question]` items at the top ~3** — do not manufacture nits to fill space. If there are more trivial ones, say "plus a few minor style nits" in one line and stop.
+
 When you flag an item, prefix it with one of these tags so it's easy to triage:
 
 - **[Blocker]** — must be fixed before merge (data loss, security, broken functionality, missing user scoping, breaking API change). Maps to **Request Changes**.
@@ -188,6 +198,39 @@ Choose one:
 ---
 
 ## Review Quality Guidelines
+
+### Review the New Commits, and Remember the Last Round
+
+The workflow tells you whether this is an **incremental** run and, if so, the
+commit you last reviewed. On an incremental run:
+
+- **Review only what changed since that commit** (`git diff <prev>..HEAD`). The
+  rest of the branch is background for understanding those changes — not a fresh
+  hunting ground. `.claude-review/previous-review.md` holds what you said last
+  time; `.claude-review/author-notes.md` holds anything the author said since.
+- **A finding from the previous review does not come back.** The author fixed it
+  or deliberately declined it. If you believe a fix is wrong, say so *and show
+  the code that proves it* — don't just re-file the original finding.
+- **Respect declines.** If the author replied that they're intentionally not
+  changing something, it's settled. Do not re-litigate it, even with a new angle.
+- **Confirm fixes** in one line so the author knows the loop is closing.
+- **Don't go looking for replacements.** If the new commits contain nothing
+  blocking, say **Approve**. A small clean diff deserves a short review.
+- **Findings outside the new commits** go at the bottom as a brief "pre-existing,
+  not from this PR" note — never in the Verdict.
+
+Each round should have *fewer* findings than the last, ending in Approve. If you
+find yourself with more, you are almost certainly re-scanning old code — stop.
+
+### Disprove Your Blockers Before Posting
+
+For every finding you are about to mark **[Blocker]**, do one more pass whose only
+goal is to **refute** it: re-read the code and try to prove the failure *doesn't*
+happen — the guard exists elsewhere in the file, the FK has no cascade, the caller
+can't reach this path, the pattern is the one CLAUDE.md recommends. If you cannot
+positively prove the bad outcome occurs, drop it to `[Nit]`/`[Question]` or cut it.
+A false-alarm blocker costs the author a full round-trip to disprove and burns
+trust in every other finding. **Two verified findings beat eight speculative ones.**
 
 ### Avoid False Alarms
 

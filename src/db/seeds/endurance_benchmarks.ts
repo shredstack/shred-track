@@ -37,12 +37,8 @@ export async function run() {
   try {
     console.log("Seeding endurance benchmarks...");
 
-    // Flag the endurance movements (idempotent).
-    await db
-      .update(schema.movements)
-      .set({ isEnduranceBenchmark: true })
-      .where(inArray(schema.movements.canonicalName, ENDURANCE_MOVEMENT_NAMES));
-
+    // The movement flag (is_endurance_benchmark = true) is set inside
+    // ensureEnduranceBenchmark itself, so no separate pre-flag pass is needed.
     const enduranceMovements = await db
       .select({
         id: schema.movements.id,

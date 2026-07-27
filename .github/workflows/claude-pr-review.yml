@@ -9,6 +9,12 @@ permissions:
   pull-requests: write
   issues: write
 
+# Cancel an in-flight review if a newer push arrives — no point reviewing a
+# commit the author has already moved past.
+concurrency:
+  group: claude-pr-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   review:
     runs-on: ubuntu-latest
@@ -18,154 +24,193 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Get PR diff
-        id: diff
-        run: |
-          # Get the diff between base and head
-          git diff origin/${{ github.base_ref }}...HEAD > pr_diff.txt
-
-          # Get list of changed files
-          git diff --name-only origin/${{ github.base_ref }}...HEAD > changed_files.txt
-
-          echo "Changed files:"
-          cat changed_files.txt
-
-      - name: Check for database migrations
-        id: check_migrations
-        run: |
-          if grep -q "supabase/migrations" changed_files.txt; then
-            echo "has_migrations=true" >> $GITHUB_OUTPUT
-            echo "Migration files detected!"
-          else
-            echo "has_migrations=false" >> $GITHUB_OUTPUT
-          fi
-
-      - name: Check for schema changes
-        id: check_schema
-        run: |
-          if grep -q "src/db/schema.ts" changed_files.txt; then
-            echo "has_schema_changes=true" >> $GITHUB_OUTPUT
-            echo "Schema changes detected!"
-          else
-            echo "has_schema_changes=false" >> $GITHUB_OUTPUT
-          fi
-
-      - name: Prepare review context
-        id: context
-        run: |
-          # Read PR instructions
-          PR_INSTRUCTIONS=$(cat claude_pr_instructions.md)
-
-          # Read CLAUDE.md for project context
-          CLAUDE_MD=$(cat CLAUDE.md)
-
-          # Get the diff content (limit to 100KB to avoid token limits)
-          DIFF_CONTENT=$(head -c 100000 pr_diff.txt)
-
-          # Get changed files list
-          CHANGED_FILES=$(cat changed_files.txt)
-
-          # Check flags
-          HAS_MIGRATIONS="${{ steps.check_migrations.outputs.has_migrations }}"
-          HAS_SCHEMA="${{ steps.check_schema.outputs.has_schema_changes }}"
-
-          # Create the prompt
-          cat > review_prompt.txt << 'PROMPT_EOF'
-          You are reviewing PR #${{ github.event.pull_request.number }}: "${{ github.event.pull_request.title }}"
-
-          Author: ${{ github.event.pull_request.user.login }}
-          Branch: ${{ github.head_ref }} -> ${{ github.base_ref }}
-
-          ## PR Description
-          ${{ github.event.pull_request.body }}
-
-          ## Changed Files
-          PROMPT_EOF
-
-          echo "$CHANGED_FILES" >> review_prompt.txt
-
-          cat >> review_prompt.txt << 'PROMPT_EOF'
-
-          ## Diff
-          ```diff
-          PROMPT_EOF
-
-          echo "$DIFF_CONTENT" >> review_prompt.txt
-
-          cat >> review_prompt.txt << 'PROMPT_EOF'
-          ```
-
-          ## Project Context (from CLAUDE.md)
-          PROMPT_EOF
-
-          echo "$CLAUDE_MD" >> review_prompt.txt
-
-          cat >> review_prompt.txt << 'PROMPT_EOF'
-
-          ## Review Instructions
-          PROMPT_EOF
-
-          echo "$PR_INSTRUCTIONS" >> review_prompt.txt
-
-          if [ "$HAS_MIGRATIONS" = "true" ]; then
-            cat >> review_prompt.txt << 'PROMPT_EOF'
-
-          **IMPORTANT**: This PR contains database migrations. Pay extra attention to the Database Migration Review section.
-          PROMPT_EOF
-          fi
-
-          if [ "$HAS_SCHEMA" = "true" ]; then
-            cat >> review_prompt.txt << 'PROMPT_EOF'
-
-          **IMPORTANT**: This PR modifies the Drizzle schema. Pay extra attention to the Drizzle Schema Review section and verify schema changes have corresponding migrations.
-          PROMPT_EOF
-          fi
-
-          cat >> review_prompt.txt << 'PROMPT_EOF'
-
-          Please provide your review following the structure in the Review Instructions.
-          PROMPT_EOF
-
-      - name: Run Claude review
-        id: claude_review
-        env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-        run: |
-          # Build the request body on disk — passing it through `curl -d "$(...)"` puts
-          # the entire prompt on argv and trips ARG_MAX on large diffs.
-          jq -n \
-            --rawfile prompt review_prompt.txt \
-            '{
-              "model": "claude-sonnet-4-6",
-              "max_tokens": 4096,
-              "messages": [
-                {
-                  "role": "user",
-                  "content": $prompt
-                }
-              ]
-            }' > request_body.json
-
-          # Write response to a file too — `RESPONSE=$(curl ...)` would put the
-          # whole response into a shell variable, which has the same issue in reverse.
-          curl -sS https://api.anthropic.com/v1/messages \
-            -H "Content-Type: application/json" \
-            -H "x-api-key: $ANTHROPIC_API_KEY" \
-            -H "anthropic-version: 2023-06-01" \
-            --data-binary @request_body.json \
-            -o response.json
-
-          # Extract the review text
-          jq -r '.content[0].text // "Error: Could not generate review"' response.json > review_output.txt
-
-      - name: Post review comment
+      # Find what (if anything) we already reviewed on this PR. The reviewer is
+      # otherwise stateless: it would re-read the whole branch every push,
+      # re-raise findings the author already fixed or deliberately declined,
+      # and — with the obvious issues gone — keep dredging up progressively more
+      # marginal ones. This step is what makes the review converge.
+      - name: Resolve review scope
+        id: scope
         uses: actions/github-script@v7
         with:
           script: |
             const fs = require('fs');
-            const review = fs.readFileSync('review_output.txt', 'utf8');
+            fs.mkdirSync('.claude-review', { recursive: true });
 
-            // Check if there's an existing Claude review comment
+            const comments = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+            });
+
+            const existing = comments.data.find(c =>
+              c.user.type === 'Bot' && c.body.includes('## Claude PR Review')
+            );
+
+            let previousSha = '';
+            if (existing) {
+              // Written by the posting step below as: - Commit: `<sha>`
+              const m = existing.body.match(/- Commit: `([0-9a-f]{7,40})`/);
+              if (m) previousSha = m[1];
+              fs.writeFileSync('.claude-review/previous-review.md', existing.body);
+            } else {
+              fs.writeFileSync('.claude-review/previous-review.md', '');
+            }
+
+            // Human comments posted AFTER our last review — fix confirmations,
+            // context, or explicit declines ("won't fix: ..."). The model reads
+            // these so it respects author decisions instead of re-litigating.
+            const sinceReview = existing
+              ? comments.data.filter(c =>
+                  c.user.type !== 'Bot' &&
+                  new Date(c.created_at) > new Date(existing.updated_at))
+              : [];
+            const authorNotes = sinceReview
+              .map(c => `- @${c.user.login}: ${c.body}`)
+              .join('\n');
+            fs.writeFileSync('.claude-review/author-notes.md', authorNotes || '');
+
+            // Only treat it as incremental if that commit is actually an
+            // ancestor of HEAD — a force-push or rebase makes the old SHA
+            // meaningless, so fall back to a full review.
+            let incremental = false;
+            if (previousSha) {
+              try {
+                await exec.exec('git', ['merge-base', '--is-ancestor', previousSha, 'HEAD']);
+                incremental = true;
+              } catch {
+                core.info(`Previous SHA ${previousSha} is not an ancestor of HEAD (force-push?) — full review.`);
+              }
+            }
+
+            core.setOutput('previous_sha', incremental ? previousSha : '');
+            core.setOutput('incremental', String(incremental));
+
+      - name: Run Claude review
+        id: claude
+        uses: anthropics/claude-code-action@v1
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          # The review comes back as structured output, not a file. Asking the
+          # model to remember a final Write is the step that kept getting
+          # dropped on large branches; --json-schema makes the SDK require the
+          # field before the run can end successfully.
+          claude_args: >-
+            --model claude-sonnet-5
+            --allowedTools "Read,Grep,Glob,Bash(git:*)"
+            --json-schema '{"type":"object","properties":{"review":{"type":"string","description":"The complete PR review as GitHub-flavored markdown, following the structure in claude_pr_instructions.md. This is posted verbatim as a PR comment."}},"required":["review"]}'
+          prompt: |
+            You are reviewing PR #${{ github.event.pull_request.number }} ("${{ github.event.pull_request.title }}")
+            on branch ${{ github.head_ref }} -> ${{ github.base_ref }}, authored by ${{ github.event.pull_request.user.login }}.
+
+            You have a full checkout of this repository and may use Read, Grep,
+            Glob, and read-only git commands. Use them. You are NOT limited to
+            the diff.
+
+            ## Scope
+
+            Incremental run: ${{ steps.scope.outputs.incremental }}
+            Previously reviewed commit: ${{ steps.scope.outputs.previous_sha }}
+
+            If the incremental flag above is `true`:
+              - The NEW work to review is: `git diff ${{ steps.scope.outputs.previous_sha }}..HEAD`
+              - Everything before that commit was already reviewed. Read
+                `.claude-review/previous-review.md` for what you said last time.
+                Those findings were either fixed or deliberately declined by the
+                author. DO NOT re-raise them. If you believe a fix is wrong, say
+                so explicitly and show the code that proves it.
+              - Read `.claude-review/author-notes.md` for anything the author
+                said since the last review (fix confirmations, declines,
+                context). Respect declines — do not re-litigate them.
+              - Use `git diff origin/${{ github.base_ref }}...HEAD` only as
+                background for understanding the new commits. Do not mine it for
+                new findings.
+            Otherwise review the full branch: `git diff origin/${{ github.base_ref }}...HEAD`
+
+            This branch can be large. Do NOT dump the whole diff into context in
+            one command — start with `git diff --stat <range>` to see its shape,
+            then pull per-file diffs (`git diff <range> -- <path>`) for the files
+            that matter and Read the surrounding code. A single giant diff crowds
+            out the context you need to actually verify findings.
+
+            Ignore generated files: package-lock.json (lockfile) and anything under .next/.
+
+            ## Verification is mandatory
+
+            You can open any file in this repo, so there is no excuse for a
+            guess. Before you report ANY finding, verify it by reading the code:
+            if it depends on how a function behaves, READ that function; on a
+            schema/constraint/index, READ the schema; on whether a caller exists,
+            GREP for callers. Then state what you found, citing file:line.
+
+            You may not write a finding containing "depending on how", "if the
+            table has", "may be", "worth confirming", "verify that", or any
+            equivalent hedge about code you could have read. Either verify it and
+            report it as fact, or delete it.
+
+            ## Disprove your blockers before posting
+
+            For every finding you are about to mark blocking, do one more pass
+            whose goal is to REFUTE it: re-read the code and try to prove the
+            finding is wrong (the guard exists elsewhere, the cascade isn't
+            there, the caller can't reach this path). If you cannot positively
+            prove the failure happens, drop it to non-blocking or cut it. A
+            false-alarm blocker costs the author a round-trip and burns trust in
+            every other finding.
+
+            Read the review conventions and structure in
+            `claude_pr_instructions.md`, and the project context in `CLAUDE.md`.
+
+            ## Output
+
+            Return your finished review as markdown in the `review` field of your
+            structured output. Do NOT post a comment yourself and do not write it
+            to a file — a later workflow step publishes it.
+
+            Budget your context so you can still produce that review. If you are
+            running low, stop investigating and return the review you have.
+
+      - name: Post review comment
+        uses: actions/github-script@v7
+        env:
+          STRUCTURED_OUTPUT: ${{ steps.claude.outputs.structured_output }}
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+        with:
+          script: |
+            const fs = require('fs');
+
+            let review = '';
+            try {
+              review = (JSON.parse(process.env.STRUCTURED_OUTPUT || '{}').review || '').trim();
+            } catch (e) {
+              core.info(`Could not parse structured output: ${e.message}`);
+            }
+
+            // Backstop: if the schema field is missing, the review text may
+            // still be in the run's final assistant message. Recovering it beats
+            // throwing away a finished review.
+            if (!review && process.env.EXECUTION_FILE) {
+              try {
+                const log = JSON.parse(fs.readFileSync(process.env.EXECUTION_FILE, 'utf8'));
+                const texts = (Array.isArray(log) ? log : [log])
+                  .filter(e => e.type === 'assistant')
+                  .flatMap(e => (e.message?.content ?? []).filter(c => c.type === 'text').map(c => c.text));
+                const last = texts[texts.length - 1]?.trim();
+                if (last && last.length > 400) {
+                  review = last;
+                  core.warning('No structured output; recovered the review from the execution log.');
+                }
+              } catch (e) {
+                core.info(`Could not recover review from execution log: ${e.message}`);
+              }
+            }
+
+            if (!review) {
+              core.setFailed('Claude produced no review output (no structured output and no usable final message).');
+              return;
+            }
+
             const comments = await github.rest.issues.listComments({
               owner: context.repo.owner,
               repo: context.repo.repo,
@@ -177,36 +222,42 @@ jobs:
               comment.body.includes('## Claude PR Review')
             );
 
+            const sha = '${{ github.event.pull_request.head.sha }}';
+            const incremental = '${{ steps.scope.outputs.incremental }}' === 'true';
+            const previousSha = '${{ steps.scope.outputs.previous_sha }}';
+
+            const scopeNote = incremental
+              ? `Reviewed \`${previousSha.slice(0, 7)}..${sha.slice(0, 7)}\` (new commits since the last review).`
+              : `Reviewed the full branch.`;
+
             const body = `## Claude PR Review
 
             ${review}
 
             ---
-            *This review was automatically generated by Claude. Reply to this comment or use \`@claude\` in a new comment to ask follow-up questions.*
+            *Automated review. ${scopeNote} Reply to this comment or use \`@claude\` to ask follow-ups. To permanently decline a finding, reply and say so — it won't be re-raised.*
 
             <details>
             <summary>Review metadata</summary>
 
-            - Commit: \`${{ github.event.pull_request.head.sha }}\`
+            - Commit: \`${sha}\`
             - Reviewed at: ${new Date().toISOString()}
             </details>`;
 
             if (existingComment) {
-              // Update existing comment
               await github.rest.issues.updateComment({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
                 comment_id: existingComment.id,
-                body: body
+                body,
               });
               console.log('Updated existing review comment');
             } else {
-              // Create new comment
               await github.rest.issues.createComment({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
                 issue_number: context.issue.number,
-                body: body
+                body,
               });
               console.log('Created new review comment');
             }

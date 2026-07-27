@@ -310,36 +310,48 @@ export function useLogEnduranceBenchmark() {
       const sessionId: string | undefined = session?.id;
       if (!sessionId) throw new Error("Failed to log benchmark");
 
-      // The created session materializes one part; fetch it to attach the
-      // score. Reuse the same wire→display transform the benchmarks page uses.
-      const partsRes = await fetch(`/api/workouts/${sessionId}`);
-      if (!partsRes.ok) {
-        void fetch(`/api/workouts/${sessionId}`, { method: "DELETE" });
-        throw new Error("Failed to log benchmark");
-      }
-      const wire = (await partsRes.json()) as WireWorkout;
-      const partId: string | undefined = wireWorkoutToDisplay(wire).parts[0]?.id;
-      if (!partId) {
-        void fetch(`/api/workouts/${sessionId}`, { method: "DELETE" });
-        throw new Error("Failed to log benchmark");
-      }
+      // Once the session exists, ANY subsequent failure must clean it up so an
+      // empty attempt doesn't strand in the athlete's history. That includes a
+      // rejected parts fetch, a `wireWorkoutToDisplay` transform throw, and a
+      // failed score POST. The cleanup is awaited (not fire-and-forget) so a
+      // failed delete surfaces in logs instead of silently leaking an orphan.
+      const cleanupSession = async () => {
+        try {
+          await fetch(`/api/workouts/${sessionId}`, { method: "DELETE" });
+        } catch (err) {
+          console.error("Failed to clean up orphaned benchmark session", err);
+        }
+      };
 
-      const scoreRes = await fetch("/api/scores", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          workoutId: sessionId,
-          workoutPartId: partId,
-          division: "rx",
-          timeSeconds: data.timeSeconds,
-        }),
-      });
-      if (!scoreRes.ok) {
-        const err = await scoreRes.json().catch(() => null);
-        void fetch(`/api/workouts/${sessionId}`, { method: "DELETE" });
-        throw new Error(err?.error || "Failed to log benchmark");
+      try {
+        // The created session materializes one part; fetch it to attach the
+        // score. Reuse the same wire→display transform the benchmarks page uses.
+        const partsRes = await fetch(`/api/workouts/${sessionId}`);
+        if (!partsRes.ok) throw new Error("Failed to log benchmark");
+        const wire = (await partsRes.json()) as WireWorkout;
+        const partId: string | undefined =
+          wireWorkoutToDisplay(wire).parts[0]?.id;
+        if (!partId) throw new Error("Failed to log benchmark");
+
+        const scoreRes = await fetch("/api/scores", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            workoutId: sessionId,
+            workoutPartId: partId,
+            division: "rx",
+            timeSeconds: data.timeSeconds,
+          }),
+        });
+        if (!scoreRes.ok) {
+          const err = await scoreRes.json().catch(() => null);
+          throw new Error(err?.error || "Failed to log benchmark");
+        }
+        return scoreRes.json();
+      } catch (err) {
+        await cleanupSession();
+        throw err;
       }
-      return scoreRes.json();
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["workouts"] });
