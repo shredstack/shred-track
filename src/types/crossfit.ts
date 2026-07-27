@@ -229,6 +229,7 @@ export const BENCHMARK_CATEGORIES = [
   "heroes",
   "open",
   "weightlifting",
+  "endurance",
   "gym_benchmark",
 ] as const;
 
@@ -239,6 +240,7 @@ export const BENCHMARK_CATEGORY_LABELS: Record<BenchmarkCategoryName, string> = 
   heroes: "Hero WODs",
   open: "CF Open",
   weightlifting: "Weightlifting",
+  endurance: "Endurance",
   gym_benchmark: "Gym Benchmark",
 };
 
@@ -247,6 +249,7 @@ export const BENCHMARK_CATEGORY_SHORT_LABELS: Record<BenchmarkCategoryName, stri
   heroes: "Hero",
   open: "CF Open",
   weightlifting: "Weightlifting",
+  endurance: "Endurance",
   gym_benchmark: "Gym",
 };
 
@@ -255,6 +258,7 @@ export const BENCHMARK_CATEGORY_COLORS: Record<BenchmarkCategoryName, string> = 
   heroes: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
   open: "bg-sky-500/15 text-sky-300 border-sky-500/30",
   weightlifting: "bg-red-500/15 text-red-300 border-red-500/30",
+  endurance: "bg-cyan-500/15 text-cyan-300 border-cyan-500/30",
   gym_benchmark: "bg-zinc-500/15 text-zinc-300 border-zinc-500/30",
 };
 
@@ -278,6 +282,10 @@ export interface BenchmarkUserStats {
   // carries weightliftingMovementId). One entry per rep target the athlete
   // has logged — missing keys mean "no attempts at that target".
   repMaxStats?: Partial<Record<RepMaxTarget, RepMaxStat>>;
+  // Only populated for endurance benchmarks (where the response also carries
+  // enduranceMovementId). Keyed by distance in meters; missing keys mean "no
+  // attempts at that distance". Merges CrossFit efforts + HYROX station bests.
+  enduranceStats?: Record<number, EnduranceDistanceStat>;
 }
 
 export interface BenchmarkBestScore {
@@ -395,11 +403,46 @@ export interface WeightliftingBenchmarkHistory {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Endurance benchmarks — fastest time per distance for monostructural
+// movements. The distance is the fixed prescription; the time (lower is
+// better) is the score. Distance buckets are the endurance analogue of
+// REP_MAX_TARGETS; the canonical set per movement lives in
+// src/lib/crossfit/endurance-benchmarks.ts.
+// ---------------------------------------------------------------------------
+
+export interface EnduranceDistanceStat {
+  timeSeconds: number;
+  workoutDate: string;
+  scoreId: string;
+}
+
+export interface EnduranceDistanceVariant {
+  distanceMeters: number;
+  label: string;
+  attempts: BenchmarkAttempt[];
+  pr: { timeSeconds: number; workoutDate: string; scoreId: string } | null;
+}
+
+export interface EnduranceBenchmarkHistory {
+  benchmarkId: string;
+  benchmarkName: string;
+  workoutType: WorkoutType;
+  // Discriminator: presence of enduranceHistory tells the client this is an
+  // endurance benchmark and the distance-tabs UI should render.
+  enduranceHistory: {
+    movementId: string;
+    movementName: string;
+    variants: EnduranceDistanceVariant[];
+  };
+}
+
 // Union returned by /api/benchmarks/[id]/history. Discriminate via
-// `repMaxHistory in response`.
+// `repMaxHistory in response` / `enduranceHistory in response`.
 export type BenchmarkHistoryResponse =
   | BenchmarkHistory
-  | WeightliftingBenchmarkHistory;
+  | WeightliftingBenchmarkHistory
+  | EnduranceBenchmarkHistory;
 
 export interface BenchmarkWorkout {
   id: string;
@@ -437,6 +480,10 @@ export interface BenchmarkWorkout {
   // anchored to the named movement. Drives the rep-max tabs UI on the
   // detail dialog and the per-target teaser on the list row.
   weightliftingMovementId?: string | null;
+  // When non-null, this is an auto-generated endurance benchmark anchored to
+  // the named monostructural movement. Drives the per-distance tabs UI on the
+  // detail dialog and the fastest-time teaser on the list row.
+  enduranceMovementId?: string | null;
 }
 
 export interface BenchmarkWorkoutPart {

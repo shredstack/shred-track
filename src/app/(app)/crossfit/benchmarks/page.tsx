@@ -27,6 +27,7 @@ import {
   useBenchmarks,
   useBenchmarkHistory,
   useLogRepMaxBenchmark,
+  useLogEnduranceBenchmark,
   useCreateWorkoutFromBenchmark,
   MANUAL_BENCHMARK_SOURCE,
 } from "@/hooks/useBenchmarks";
@@ -54,11 +55,21 @@ import type {
   RepMaxStat,
   RepMaxTarget,
   WeightliftingBenchmarkHistory,
+  EnduranceBenchmarkHistory,
+  EnduranceDistanceStat,
   WorkoutPartDisplay,
   WorkoutDisplay,
   ScoreInput,
 } from "@/types/crossfit";
 import { WeightliftingBenchmarkTabs } from "@/components/crossfit/weightlifting-benchmark-tabs";
+import {
+  EnduranceBenchmarkTabs,
+  formatSeconds,
+} from "@/components/crossfit/endurance-benchmark-tabs";
+import {
+  ENDURANCE_BUCKETS,
+  enduranceKindForMovement,
+} from "@/lib/crossfit/endurance-buckets";
 import { formatShortDate } from "@/lib/format-date";
 import { formatBenchmarkAttempt } from "@/lib/crossfit/format-attempt";
 
@@ -75,6 +86,7 @@ const CATEGORY_PILLS: { value: PillValue; label: string }[] = [
   { value: "heroes", label: "Hero" },
   { value: "open", label: "CF Open" },
   { value: "weightlifting", label: "Weightlifting" },
+  { value: "endurance", label: "Endurance" },
   { value: "gym_benchmark", label: "Gym" },
   { value: "custom", label: "Custom" },
 ];
@@ -296,6 +308,7 @@ function BenchmarkRow({
 }) {
   const stats = benchmark.userStats;
   const isWeightlifting = !!benchmark.weightliftingMovementId;
+  const isEndurance = !!benchmark.enduranceMovementId;
   const movementSummary = useMemo(() => {
     if (isWeightlifting) {
       // The movement name is the benchmark name for weightlifting rows, so
@@ -303,11 +316,16 @@ function BenchmarkRow({
       // movements line entirely — the rep-max grid below is the value.
       return "Rep-max benchmark · 1RM / 2RM / 3RM / 5RM";
     }
+    if (isEndurance) {
+      // Same reasoning — the distance grid below carries the value, so don't
+      // echo "Run · Run".
+      return "Endurance benchmark · fastest time per distance";
+    }
     const parts: string[] = [];
     if (benchmark.repScheme) parts.push(benchmark.repScheme);
     parts.push(benchmark.movements.map((m) => m.movementName).join(", "));
     return parts.filter(Boolean).join(" · ");
-  }, [benchmark, isWeightlifting]);
+  }, [benchmark, isWeightlifting, isEndurance]);
 
   return (
     <button
@@ -342,6 +360,11 @@ function BenchmarkRow({
 
       {isWeightlifting ? (
         <RepMaxTeaserGrid stats={stats?.repMaxStats} />
+      ) : isEndurance ? (
+        <EnduranceTeaserGrid
+          movementName={benchmark.name}
+          stats={stats?.enduranceStats}
+        />
       ) : stats && stats.attempts > 0 && stats.bestScore ? (
         <div className="flex items-center gap-2 pt-1">
           <Badge className="gap-1 bg-amber-500/15 text-amber-300 border border-amber-500/30 hover:bg-amber-500/15">
@@ -394,6 +417,52 @@ function RepMaxTeaserGrid({
               }
             >
               {s ? `${s.weightLbs} lb` : "—"}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// Compact grid teaser for endurance benchmarks. One cell per distance bucket,
+// showing the fastest time for that distance or an em-dash when untested.
+// Merges CrossFit + HYROX bests server-side, so a bridged row/ski PR shows here.
+function EnduranceTeaserGrid({
+  movementName,
+  stats,
+}: {
+  movementName: string;
+  stats: Record<number, EnduranceDistanceStat> | undefined;
+}) {
+  const kind = enduranceKindForMovement(movementName);
+  if (!kind) return null;
+  const buckets = ENDURANCE_BUCKETS[kind];
+  return (
+    <div
+      className="grid gap-1 pt-1"
+      style={{
+        gridTemplateColumns: `repeat(${buckets.length}, minmax(0, 1fr))`,
+      }}
+    >
+      {buckets.map((b) => {
+        const s = stats?.[b.meters];
+        return (
+          <div
+            key={b.meters}
+            className="flex flex-col items-center justify-center rounded border border-border/40 bg-muted/20 px-1 py-1"
+          >
+            <span className="text-[9px] font-medium uppercase tracking-wide text-muted-foreground">
+              {b.label}
+            </span>
+            <span
+              className={
+                s
+                  ? "text-xs font-semibold text-cyan-200"
+                  : "text-xs text-muted-foreground"
+              }
+            >
+              {s ? formatSeconds(s.timeSeconds) : "—"}
             </span>
           </div>
         );
@@ -495,16 +564,24 @@ function BenchmarkDetailDialog({
   );
   const createWorkout = useCreateWorkoutFromBenchmark();
   const logRepMax = useLogRepMaxBenchmark();
+  const logEndurance = useLogEnduranceBenchmark();
   const [date, setDate] = useState(toLocalDateString(new Date()));
   // Which rep target is mid-save, so its input can show a spinner.
   const [savingTarget, setSavingTarget] = useState<RepMaxTarget | null>(null);
+  // Which distance (meters) is mid-save, so its input can show a spinner.
+  const [savingDistance, setSavingDistance] = useState<number | null>(null);
   // True while we materialize a WOD session before opening ScoreEntry.
   const [preparing, setPreparing] = useState(false);
 
   const isWeightlifting = !!benchmark.weightliftingMovementId;
+  const isEndurance = !!benchmark.enduranceMovementId;
   const wlHistory =
     history && "repMaxHistory" in history
       ? (history as WeightliftingBenchmarkHistory)
+      : null;
+  const enHistory =
+    history && "enduranceHistory" in history
+      ? (history as EnduranceBenchmarkHistory)
       : null;
 
   // Materialize the benchmark as a dated session, then open ScoreEntry over
@@ -592,6 +669,45 @@ function BenchmarkDetailDialog({
     ]
   );
 
+  const handleSaveTime = useCallback(
+    (distanceMeters: number, timeSeconds: number) => {
+      if (!benchmark.enduranceMovementId) return;
+      const label =
+        enHistory?.enduranceHistory.variants.find(
+          (v) => v.distanceMeters === distanceMeters
+        )?.label ?? `${distanceMeters} m`;
+      setSavingDistance(distanceMeters);
+      logEndurance.mutate(
+        {
+          movementId: benchmark.enduranceMovementId,
+          movementName: benchmark.name,
+          distanceMeters,
+          distanceLabel: label,
+          timeSeconds,
+          workoutDate: date,
+        },
+        {
+          onSuccess: () => {
+            toast.success(`Logged ${label} time for ${benchmark.name}`);
+          },
+          onError: (err) => {
+            toast.error(
+              err instanceof Error ? err.message : "Failed to log benchmark"
+            );
+          },
+          onSettled: () => setSavingDistance(null),
+        }
+      );
+    },
+    [
+      benchmark.name,
+      benchmark.enduranceMovementId,
+      enHistory,
+      date,
+      logEndurance,
+    ]
+  );
+
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto">
@@ -607,14 +723,16 @@ function BenchmarkDetailDialog({
                   {BENCHMARK_CATEGORY_SHORT_LABELS[benchmark.category]}
                 </Badge>
               )}
-              {!isWeightlifting && benchmark.parts.length === 1 && (
-                <Badge
-                  variant="outline"
-                  className={WORKOUT_TYPE_COLORS[benchmark.workoutType]}
-                >
-                  {WORKOUT_TYPE_LABELS[benchmark.workoutType]}
-                </Badge>
-              )}
+              {!isWeightlifting &&
+                !isEndurance &&
+                benchmark.parts.length === 1 && (
+                  <Badge
+                    variant="outline"
+                    className={WORKOUT_TYPE_COLORS[benchmark.workoutType]}
+                  >
+                    {WORKOUT_TYPE_LABELS[benchmark.workoutType]}
+                  </Badge>
+                )}
             </div>
           </div>
         </DialogHeader>
@@ -655,6 +773,38 @@ function BenchmarkDetailDialog({
                   variants={wlHistory?.repMaxHistory.variants ?? []}
                   onSaveWeight={handleSaveRepMax}
                   savingTarget={savingTarget}
+                />
+              )}
+            </>
+          ) : isEndurance ? (
+            // Endurance branch: skip the prescription block (the distance is
+            // the prescription) and render per-distance time tabs.
+            <>
+              <div className="space-y-2">
+                <Label htmlFor="bench-date">Workout Date</Label>
+                <Input
+                  id="bench-date"
+                  type="date"
+                  value={date}
+                  onChange={(e) => setDate(e.target.value)}
+                />
+                <p className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                  <CalendarDays className="size-3" />
+                  Used when you log a new time below.
+                </p>
+              </div>
+
+              <Separator />
+
+              {historyLoading ? (
+                <div className="flex items-center justify-center py-4">
+                  <Loader2 className="size-4 animate-spin text-muted-foreground" />
+                </div>
+              ) : (
+                <EnduranceBenchmarkTabs
+                  variants={enHistory?.enduranceHistory.variants ?? []}
+                  onSaveTime={handleSaveTime}
+                  savingDistance={savingDistance}
                 />
               )}
             </>

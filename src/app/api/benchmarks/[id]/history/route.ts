@@ -32,6 +32,7 @@ import {
   classifyRepMaxSets,
   REP_MAX_TARGETS,
 } from "@/lib/crossfit/weightlifting-benchmarks";
+import { computeEnduranceVariants } from "@/lib/crossfit/endurance-benchmarks";
 import { normalizeSetEntries } from "@/lib/crossfit/set-entries";
 import type {
   BenchmarkAttempt,
@@ -58,6 +59,7 @@ export async function GET(
       workoutType: crossfitWorkouts.workoutType,
       scoreAggregation: crossfitWorkouts.scoreAggregation,
       weightliftingMovementId: crossfitWorkouts.weightliftingMovementId,
+      enduranceMovementId: crossfitWorkouts.enduranceMovementId,
     })
     .from(crossfitWorkouts)
     .where(eq(crossfitWorkouts.id, id))
@@ -74,6 +76,16 @@ export async function GET(
       bw.name,
       bw.workoutType,
       bw.weightliftingMovementId
+    );
+  }
+
+  if (bw.enduranceMovementId) {
+    return enduranceHistory(
+      user.id,
+      bw.id,
+      bw.name,
+      bw.workoutType,
+      bw.enduranceMovementId
     );
   }
 
@@ -283,6 +295,43 @@ export async function GET(
     scoreAggregation: bw.scoreAggregation ?? null,
     parts,
     sessions,
+  });
+}
+
+// Endurance benchmark history — one variant per distance bucket, each with a
+// fastest-time PR. Merges the athlete's CrossFit for_time/timed_rounds efforts
+// with bridged HYROX station benchmarks (row/ski), so a distance hit in either
+// portal shows here. Rolls up via the anchor movement, not the FK.
+async function enduranceHistory(
+  userId: string,
+  benchmarkId: string,
+  benchmarkName: string,
+  workoutType: string,
+  movementId: string
+) {
+  const [mv] = await db
+    .select({ canonicalName: movements.canonicalName })
+    .from(movements)
+    .where(eq(movements.id, movementId))
+    .limit(1);
+  const movementName = mv?.canonicalName ?? benchmarkName;
+
+  const variants = await computeEnduranceVariants(
+    db,
+    userId,
+    movementId,
+    movementName
+  );
+
+  return NextResponse.json({
+    benchmarkId,
+    benchmarkName,
+    workoutType,
+    enduranceHistory: {
+      movementId,
+      movementName,
+      variants,
+    },
   });
 }
 

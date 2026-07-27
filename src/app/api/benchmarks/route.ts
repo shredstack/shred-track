@@ -28,6 +28,7 @@ import {
 import { getSessionUser } from "@/lib/session";
 import { pickBestScore, type ScoreRow } from "@/lib/crossfit/benchmark-stats";
 import type {
+  EnduranceDistanceStat,
   RepMaxTarget,
   RepMaxStat,
   ScoreAggregation,
@@ -38,6 +39,7 @@ import {
   classifyRepMaxSets,
   pickBestPerRepTarget,
 } from "@/lib/crossfit/weightlifting-benchmarks";
+import { computeEnduranceVariants } from "@/lib/crossfit/endurance-benchmarks";
 import { normalizeSetEntries } from "@/lib/crossfit/set-entries";
 import {
   upsertTemplate,
@@ -110,6 +112,20 @@ export async function GET(req: NextRequest) {
     or(
       isNull(crossfitWorkouts.weightliftingMovementId),
       inArray(crossfitWorkouts.weightliftingMovementId, oneRmMovementIds)
+    )!
+  );
+
+  // Same guard for endurance benchmarks whose movement lost
+  // `is_endurance_benchmark` since seeding — keep the row (history intact) but
+  // hide it from browse.
+  const enduranceMovementIds = db
+    .select({ id: movements.id })
+    .from(movements)
+    .where(eq(movements.isEnduranceBenchmark, true));
+  conditions.push(
+    or(
+      isNull(crossfitWorkouts.enduranceMovementId),
+      inArray(crossfitWorkouts.enduranceMovementId, enduranceMovementIds)
     )!
   );
 
@@ -344,6 +360,48 @@ export async function GET(req: NextRequest) {
     }
   }
 
+  // Per-distance best times for endurance benchmarks. computeEnduranceVariants
+  // merges the athlete's CrossFit efforts with bridged HYROX station bests, so
+  // the teaser reflects a row/ski PR set in either portal.
+  const enduranceStatsByBenchmark = new Map<
+    string,
+    Record<number, EnduranceDistanceStat>
+  >();
+  const enduranceAnchors = rows
+    .filter((r) => r.enduranceMovementId)
+    .map((r) => ({ benchmarkId: r.id, movementId: r.enduranceMovementId! }));
+  if (includeStats && enduranceAnchors.length > 0) {
+    const endMovementIds = enduranceAnchors.map((a) => a.movementId);
+    const nameRows = await db
+      .select({ id: movements.id, canonicalName: movements.canonicalName })
+      .from(movements)
+      .where(inArray(movements.id, endMovementIds));
+    const nameById = new Map(nameRows.map((n) => [n.id, n.canonicalName]));
+    await Promise.all(
+      enduranceAnchors.map(async (anchor) => {
+        const canonicalName = nameById.get(anchor.movementId);
+        if (!canonicalName) return;
+        const variants = await computeEnduranceVariants(
+          db,
+          user.id,
+          anchor.movementId,
+          canonicalName
+        );
+        const stats: Record<number, EnduranceDistanceStat> = {};
+        for (const v of variants) {
+          if (v.pr) {
+            stats[v.distanceMeters] = {
+              timeSeconds: v.pr.timeSeconds,
+              workoutDate: v.pr.workoutDate,
+              scoreId: v.pr.scoreId,
+            };
+          }
+        }
+        enduranceStatsByBenchmark.set(anchor.benchmarkId, stats);
+      })
+    );
+  }
+
   const blocksByPart = await fetchBenchmarkBlocksByPart(benchmarkIds);
 
   // Assemble the response — same wire shape the legacy reader produced,
@@ -382,6 +440,9 @@ export async function GET(req: NextRequest) {
     const repMaxStats = bw.weightliftingMovementId
       ? repMaxStatsByBenchmark.get(bw.id) ?? {}
       : undefined;
+    const enduranceStats = bw.enduranceMovementId
+      ? enduranceStatsByBenchmark.get(bw.id) ?? {}
+      : undefined;
     return {
       id: bw.id,
       name: bw.title,
@@ -403,12 +464,15 @@ export async function GET(req: NextRequest) {
       isPartner: bw.isPartner,
       partnerCount: bw.partnerCount,
       weightliftingMovementId: bw.weightliftingMovementId ?? null,
+      enduranceMovementId: bw.enduranceMovementId ?? null,
       movements: flatMovements,
       parts,
       userStats: baseStats
-        ? repMaxStats
-          ? { ...baseStats, repMaxStats }
-          : baseStats
+        ? {
+            ...baseStats,
+            ...(repMaxStats ? { repMaxStats } : {}),
+            ...(enduranceStats ? { enduranceStats } : {}),
+          }
         : undefined,
     };
   });
