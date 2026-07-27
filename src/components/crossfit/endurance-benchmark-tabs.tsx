@@ -55,13 +55,21 @@ export function EnduranceBenchmarkTabs({
   onSaveTime,
   savingDistance,
 }: Props) {
+  // No buckets to show (e.g. a movement flagged endurance but not mapped to a
+  // known kind). Render a hint instead of an empty, unusable tab strip.
+  if (variants.length === 0) {
+    return (
+      <div className="rounded-md border border-dashed border-white/[0.06] py-6 text-center text-xs text-muted-foreground">
+        No distances available for this benchmark yet.
+      </div>
+    );
+  }
+
   // Default to the shortest distance the athlete has data for, else the first
   // bucket.
   const firstWithData = variants.find((v) => v.attempts.length > 0);
   const defaultDistance = (
-    firstWithData?.distanceMeters ??
-    variants[0]?.distanceMeters ??
-    0
+    firstWithData?.distanceMeters ?? variants[0].distanceMeters
   ).toString();
 
   return (
