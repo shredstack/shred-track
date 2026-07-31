@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { ChevronRight, Check, X } from "lucide-react";
 import { decomposeAmrapScore } from "@/lib/crossfit/score-decomposition";
+import { formatSecondsAsClock as formatClock } from "@/lib/crossfit/duration-parser";
 import type { WorkoutPartDisplay, ScoreDisplay } from "@/types/crossfit";
 import { useUserProfile } from "@/hooks/useProfile";
 import { normalizeAccountGender, toScoreGender } from "@/lib/gender";
@@ -135,6 +136,38 @@ export function AmrapScoreBreakdown({ part, score }: AmrapScoreBreakdownProps) {
                     formatQuantity(t.total, t.unit, t.movementName, true)
                   )
                   .join(" · ")}
+              </span>
+            </div>
+          )}
+          {/* Side cadence runs off the clock, not the rounds — so it gets its
+              own line rather than joining the per-round walk above. */}
+          {decomposed.sideCadence && (
+            <div className="mt-1.5 flex items-start gap-2 border-t border-white/[0.04] pt-1.5 font-mono">
+              <span className="w-12 shrink-0 text-cyan-300/80">
+                Every {formatClock(decomposed.sideCadence.intervalSeconds)}
+              </span>
+              <span className="text-foreground/85">
+                {decomposed.sideCadence.movements
+                  .map((m) =>
+                    m.total != null
+                      ? `${m.total} ${unitSuffix(m.unit, m.movementName)}`
+                      : `${m.perSet} ${unitSuffix(m.unit, m.movementName)} per set`
+                  )
+                  .join(" · ")}
+                {decomposed.sideCadence.sets != null && (
+                  <span className="ml-1.5 text-muted-foreground">
+                    ({decomposed.sideCadence.sets}{" "}
+                    {decomposed.sideCadence.sets === 1 ? "set" : "sets"}
+                    {decomposed.sideCadence.movements.some(
+                      (m) => m.total != null
+                    )
+                      ? ` × ${decomposed.sideCadence.movements
+                          .map((m) => m.perSet)
+                          .join(" + ")}`
+                      : ""}
+                    )
+                  </span>
+                )}
               </span>
             </div>
           )}

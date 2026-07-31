@@ -12,6 +12,10 @@ import {
   repsForRound,
   type RepSchemeParsed,
 } from "@/lib/crossfit/rep-scheme-parser";
+import {
+  sideCadenceSetCount,
+  splitSideCadence,
+} from "@/lib/crossfit/side-cadence";
 import type {
   WorkoutPartDisplay,
   WorkoutMovementDisplay,
@@ -32,6 +36,23 @@ export type DecomposedRound = {
   }[];
 };
 
+// Work done on the part's side cadence. Independent of the rounds axis — an
+// "AMRAP 12, every 2:00 do 12 box jumps" athlete does 6 sets of box jumps
+// whether they scored 3 rounds or 8.
+export type DecomposedSideCadence = {
+  intervalSeconds: number;
+  /** Sets performed over the clock, or null when open-ended / underivable. */
+  sets: number | null;
+  movements: {
+    workoutMovementId: string;
+    movementName: string;
+    perSet: number;
+    /** perSet × sets, or null when the set count isn't derivable. */
+    total: number | null;
+    unit: "reps" | "cal" | "m";
+  }[];
+};
+
 export type DecomposedScore = {
   completedRounds: number;
   partialMovementId?: string;
@@ -46,6 +67,8 @@ export type DecomposedScore = {
     total: number;
     unit: "reps" | "cal" | "m";
   }[];
+  /** Side-cadence work, when the part has one. Never folded into `rounds`. */
+  sideCadence?: DecomposedSideCadence;
   genderUncertain: boolean;
 };
 
@@ -179,6 +202,15 @@ export function decomposeAmrapScore(
   }
   if (part.movements.length === 0) return null;
 
+  // A round is the main task only. Side-cadence movements interrupt the
+  // rounds on their own clock, so folding them in would both inflate every
+  // round and mis-drain the remainder across the wrong movement order.
+  const { main: mainMovements, cadenceMovements } = (() => {
+    const { main, cadence } = splitSideCadence(part.movements);
+    return { main, cadenceMovements: cadence };
+  })();
+  if (mainMovements.length === 0) return null;
+
   const effectiveGender: AthleteGender = gender ?? "M";
   const genderUncertain = gender == null;
 
@@ -188,7 +220,7 @@ export function decomposeAmrapScore(
   // Walk the completed rounds (0..fullRounds-1).
   let anyUncertain = genderUncertain;
   for (let i = 0; i < fullRounds; i++) {
-    const movs = part.movements.map((mov) => {
+    const movs = mainMovements.map((mov) => {
       const p = prescribedForMovement(mov, i, effectiveGender);
       if (!p) {
         anyUncertain = true;
@@ -223,7 +255,7 @@ export function decomposeAmrapScore(
   if (remainder > 0) {
     let left = remainder;
     const partialMovs: DecomposedRound["movements"] = [];
-    for (const mov of part.movements) {
+    for (const mov of mainMovements) {
       const p = prescribedForMovement(mov, fullRounds, effectiveGender);
       if (!p) {
         anyUncertain = true;
@@ -285,6 +317,39 @@ export function decomposeAmrapScore(
     }
   }
 
+  // Side-cadence totals. The cadence is prescribed against the clock, not the
+  // rounds, so its per-set quantity comes from round 0 of its own scheme and
+  // scales by the derived set count rather than by `fullRounds`.
+  let sideCadence: DecomposedSideCadence | undefined;
+  if (part.sideCadenceIntervalSeconds && cadenceMovements.length > 0) {
+    const sets = sideCadenceSetCount(part);
+    const movements = cadenceMovements.map((mov) => {
+      const p = prescribedForMovement(mov, 0, effectiveGender);
+      if (!p) {
+        return {
+          workoutMovementId: mov.id,
+          movementName: mov.movementName,
+          perSet: 0,
+          total: null,
+          unit: "reps" as const,
+        };
+      }
+      if (!p.certain) anyUncertain = true;
+      return {
+        workoutMovementId: mov.id,
+        movementName: mov.movementName,
+        perSet: p.value,
+        total: sets != null ? p.value * sets : null,
+        unit: p.unit,
+      };
+    });
+    sideCadence = {
+      intervalSeconds: part.sideCadenceIntervalSeconds,
+      sets,
+      movements,
+    };
+  }
+
   return {
     completedRounds: fullRounds,
     partialMovementId,
@@ -299,6 +364,7 @@ export function decomposeAmrapScore(
       total: v.total,
       unit: v.unit,
     })),
+    sideCadence,
     genderUncertain: anyUncertain,
   };
 }

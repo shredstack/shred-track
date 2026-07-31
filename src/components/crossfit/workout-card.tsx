@@ -48,6 +48,11 @@ import { SetWeightBreakdown } from "@/components/crossfit/set-weight-breakdown";
 import { AmrapScoreBreakdown } from "@/components/crossfit/amrap-score-breakdown";
 import { formatSecondsAsClock } from "@/lib/crossfit/duration-parser";
 import { formatMovementPrescription } from "@/lib/crossfit/prescription";
+import {
+  hasSideCadence,
+  sideCadenceSetCount,
+  splitSideCadence,
+} from "@/lib/crossfit/side-cadence";
 import { DeleteWorkoutDialog } from "@/components/crossfit/delete-workout-dialog";
 import { WorkoutSectionBlock } from "@/components/crossfit/workout-section-block";
 import { CalorieBadge } from "@/components/crossfit/calorie-badge";
@@ -597,6 +602,55 @@ function ComplexMovementLine({
   );
 }
 
+// The side-cadence panel — the movements that run on their own recurring
+// interval rather than inside the main task. Rendered as a separate, visually
+// distinct block so an AMRAP round reads as just its main movements and the
+// cadence reads as the interruption it actually is ("every 2:00, drop and do
+// 12 box jumps"), not as a third movement in the round.
+function SideCadenceSection({
+  part,
+  movements,
+  suggestionsHidden,
+}: {
+  part: WorkoutPartDisplay;
+  movements: WorkoutMovementDisplay[];
+  suggestionsHidden: boolean;
+}) {
+  const interval = part.sideCadenceIntervalSeconds;
+  if (!interval || movements.length === 0) return null;
+  const sets = sideCadenceSetCount(part);
+
+  return (
+    <div className="space-y-1.5 rounded-lg border border-cyan-400/25 bg-cyan-500/[0.06] p-3">
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+        <span className="font-mono text-xs font-bold uppercase tracking-wide text-cyan-300">
+          Every {formatSecondsAsClock(interval)}
+        </span>
+        <span className="text-[11px] text-cyan-200/60">
+          {part.sideCadenceOpenEnded
+            ? "until the work is done"
+            : sets != null
+              ? `starting at 0:00 · ${sets} ${sets === 1 ? "set" : "sets"}`
+              : "starting at 0:00"}
+        </span>
+      </div>
+      <div className="space-y-1.5">
+        {movements.map((mov) => (
+          <MovementRow
+            key={mov.id}
+            mov={mov}
+            partWorkoutType={part.workoutType}
+            suggestionsHidden={suggestionsHidden}
+          />
+        ))}
+      </div>
+      <p className="text-[11px] leading-snug text-cyan-200/60">
+        Performed on the clock alongside the main work — not part of a round.
+      </p>
+    </div>
+  );
+}
+
 export function PartSection({
   part,
   index,
@@ -612,6 +666,12 @@ export function PartSection({
   // part (spec §"Per-movement suggestion on the WOD card" — we don't
   // second-guess the athlete on the same card).
   const suggestionsHidden = !!part.score;
+  // Side-cadence movements are pulled out of the main list entirely — they
+  // run on their own interval and are rendered in their own panel below.
+  const cadenceActive = hasSideCadence(part);
+  const { main: mainMovements, cadence: cadenceMovements } = cadenceActive
+    ? splitSideCadence(part.movements)
+    : { main: part.movements, cadence: [] as WorkoutMovementDisplay[] };
   const intervalsRotating =
     part.workoutType === "intervals" &&
     part.movements.some((m) => m.slotIndex != null);
@@ -823,8 +883,14 @@ export function PartSection({
   }
   if (part.sideCadenceIntervalSeconds) {
     // On an EMOM-typed part the "EMOM" pill already shows, so label the
-    // cadence "every X" to avoid the doubled "EMOM … EMOM" reading.
-    const cadencePrefix = part.workoutType === "emom" ? "every" : "EMOM";
+    // cadence "every X" to avoid the doubled "EMOM … EMOM" reading. When the
+    // cadence has its own panel below, lead with "+" so the header reads as
+    // "AMRAP … plus something every 2:00" rather than as a second type pill.
+    const cadencePrefix = cadenceActive
+      ? "+ every"
+      : part.workoutType === "emom"
+        ? "every"
+        : "EMOM";
     secondaryBits.push(
       <span key="side-cadence" className="text-cyan-300/90 font-mono">
         {cadencePrefix} {formatSecondsAsClock(part.sideCadenceIntervalSeconds)}
@@ -868,21 +934,32 @@ export function PartSection({
         </div>
       )}
 
+      {/* An all-cadence part has no main task to list — skip the empty box
+          and let the cadence panel below carry the whole part. */}
+      {(mainMovements.length > 0 ||
+        (part.workoutType === "for_quality" && !!part.notes?.trim())) && (
       <div className="space-y-1.5 rounded-lg bg-white/[0.02] border border-white/[0.04] p-3">
         {part.workoutType === "for_quality" && part.notes?.trim() && (
           <p className="whitespace-pre-wrap text-sm leading-relaxed text-foreground/85">
             {part.notes.trim()}
           </p>
         )}
+        {cadenceActive && mainMovements.length > 0 && (
+          <div className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+            {part.workoutType === "amrap"
+              ? "Each round"
+              : "Main work"}
+          </div>
+        )}
         {part.structure === "complex" ? (
           // A complex is one unbroken set — render the movements joined,
           // ignoring any block grouping (a complex has none by definition).
-          <ComplexMovementLine movements={part.movements} />
+          <ComplexMovementLine movements={mainMovements} />
         ) : (
         (() => {
-          const ungrouped = part.movements.filter((m) => !m.workoutBlockId);
+          const ungrouped = mainMovements.filter((m) => !m.workoutBlockId);
           const movementsByBlock = new Map<string, WorkoutMovementDisplay[]>();
-          for (const m of part.movements) {
+          for (const m of mainMovements) {
             if (!m.workoutBlockId) continue;
             const list = movementsByBlock.get(m.workoutBlockId) ?? [];
             list.push(m);
@@ -943,6 +1020,15 @@ export function PartSection({
         })()
         )}
       </div>
+      )}
+
+      {cadenceActive && (
+        <SideCadenceSection
+          part={part}
+          movements={cadenceMovements}
+          suggestionsHidden={suggestionsHidden}
+        />
+      )}
 
       {part.score && <ScoreRow part={part} communityId={communityId} />}
     </div>
