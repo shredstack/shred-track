@@ -16,6 +16,8 @@ import {
   localTodayString,
 } from "@/components/crossfit/workout-date-input";
 import { PartnerWorkoutToggle } from "@/components/crossfit/partner-workout-toggle";
+import { splitSideCadence } from "@/lib/crossfit/side-cadence";
+import { formatSecondsAsClock } from "@/lib/crossfit/duration-parser";
 
 // Renders a part's movements grouped by their optional block titles. When a
 // part has no blocks (or every movement is ungrouped), this falls back to
@@ -23,13 +25,23 @@ import { PartnerWorkoutToggle } from "@/components/crossfit/partner-workout-togg
 function PartMovementList({
   blocks,
   movements,
+  sideCadenceIntervalSeconds,
 }: {
   blocks: BenchmarkWorkoutBlock[];
   movements: BenchmarkMovement[];
+  /** Set when the part pairs its main task with a recurring cadence. */
+  sideCadenceIntervalSeconds?: number | null;
 }) {
-  const ungrouped = movements.filter((m) => !m.blockId);
+  // Cadence movements run on their own interval, so they list separately —
+  // folding them into the numbered main list reads as extra round work.
+  const cadenceActive =
+    !!sideCadenceIntervalSeconds && movements.some((m) => m.isSideCadence);
+  const { main, cadence } = cadenceActive
+    ? splitSideCadence(movements)
+    : { main: movements, cadence: [] as BenchmarkMovement[] };
+  const ungrouped = main.filter((m) => !m.blockId);
   const movementsByBlock = new Map<string, BenchmarkMovement[]>();
-  for (const m of movements) {
+  for (const m of main) {
     if (!m.blockId) continue;
     const list = movementsByBlock.get(m.blockId) ?? [];
     list.push(m);
@@ -52,6 +64,14 @@ function PartMovementList({
           </div>
         );
       })}
+      {cadenceActive && (
+        <div className="space-y-1.5">
+          <h4 className="text-xs font-semibold uppercase tracking-wide text-cyan-300">
+            Every {formatSecondsAsClock(sideCadenceIntervalSeconds!)}
+          </h4>
+          <MovementList movements={cadence} />
+        </div>
+      )}
     </div>
   );
 }
@@ -213,6 +233,7 @@ export function BenchmarkPreview({
               <PartMovementList
                 blocks={part.blocks}
                 movements={part.movements}
+                sideCadenceIntervalSeconds={part.sideCadenceIntervalSeconds}
               />
             </div>
           );

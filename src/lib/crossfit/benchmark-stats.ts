@@ -120,15 +120,22 @@ function parseLeadingInt(value: string | number | null | undefined): number | nu
 // Calories are gendered; reps aren't — we take the male value, falling back
 // to female, since a "total reps" WOD prescribes the same rep/cal counts to
 // both (only load/height differ).
+//
+// Side-cadence movements are excluded: they run on the part's clock, not
+// inside a round, so counting them here would multiply them by the round
+// count ("AMRAP 12, every 2:00 do 12 box jumps" scored 4+25 would claim 4×12
+// box jumps instead of the 6 sets the clock actually called for).
 export function partRepsPerRound(
   movements: Array<{
     prescribedReps?: string | null;
     prescribedCaloriesMale?: string | number | null;
     prescribedCaloriesFemale?: string | number | null;
+    isSideCadence?: boolean | null;
   }>
 ): number {
   let sum = 0;
   for (const m of movements) {
+    if (m.isSideCadence) continue;
     const reps = parseLeadingInt(m.prescribedReps);
     if (reps != null) sum += reps;
     const cals =

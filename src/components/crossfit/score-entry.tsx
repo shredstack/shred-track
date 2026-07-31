@@ -40,6 +40,11 @@ import {
   resolveRxWeightLb,
   formatGenderedHeight,
 } from "@/lib/crossfit/prescription";
+import {
+  hasSideCadence,
+  sideCadenceSetCount,
+  splitSideCadence,
+} from "@/lib/crossfit/side-cadence";
 import { useUserProfile } from "@/hooks/useProfile";
 import { normalizeAccountGender } from "@/lib/gender";
 import { useMovements } from "@/hooks/useMovements";
@@ -616,9 +621,15 @@ function PartBlockOutline({ part }: { part: WorkoutPartDisplay }) {
   const orderedBlocks = [...part.blocks].sort(
     (a, b) => a.orderIndex - b.orderIndex
   );
-  const ungrouped = part.movements.filter((m) => !m.workoutBlockId);
+  // Side-cadence movements aren't part of the main outline — they get their
+  // own trailing line so the outline matches what the score actually counts.
+  const cadenceActive = hasSideCadence(part);
+  const { main: mainMovements, cadence: cadenceMovements } = cadenceActive
+    ? splitSideCadence(part.movements)
+    : { main: part.movements, cadence: [] as WorkoutMovementDisplay[] };
+  const ungrouped = mainMovements.filter((m) => !m.workoutBlockId);
   const movementsByBlock = new Map<string, typeof part.movements>();
-  for (const m of part.movements) {
+  for (const m of mainMovements) {
     if (!m.workoutBlockId) continue;
     const list = movementsByBlock.get(m.workoutBlockId) ?? [];
     list.push(m);
@@ -650,6 +661,14 @@ function PartBlockOutline({ part }: { part: WorkoutPartDisplay }) {
           </div>
         );
       })}
+      {cadenceActive && part.sideCadenceIntervalSeconds && (
+        <div className="space-y-0.5 border-t border-border/40 pt-2">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-cyan-300">
+            Every {formatSecondsAsClock(part.sideCadenceIntervalSeconds)}
+          </div>
+          <ul className="space-y-0.5">{cadenceMovements.map(renderLine)}</ul>
+        </div>
+      )}
     </div>
   );
 }
@@ -1666,8 +1685,36 @@ export function ScoreEntry({
             />
           );
         }
+        // With a side cadence the rounds/remainder axis covers the main
+        // movements only — the cadence work is fixed by the clock. Spell that
+        // out at the input, and show the cadence total so the athlete isn't
+        // tempted to fold it into their rounds.
+        const cadence = hasSideCadence(activePart)
+          ? {
+              movements: splitSideCadence(activePart.movements).cadence,
+              sets: sideCadenceSetCount(activePart),
+              intervalSeconds: activePart.sideCadenceIntervalSeconds ?? 0,
+            }
+          : null;
         return (
           <div className="grid gap-4 grid-cols-2">
+            {cadence && (
+              <div className="col-span-2 rounded-md border border-cyan-400/25 bg-cyan-500/[0.06] p-2.5 text-[11px] leading-snug text-cyan-100/80">
+                Score the{" "}
+                <span className="font-semibold">
+                  {splitSideCadence(activePart.movements)
+                    .main.map((m) => m.movementName)
+                    .join(" + ")}
+                </span>{" "}
+                only. The{" "}
+                {cadence.movements.map((m) => m.movementName).join(" + ")} run
+                every {formatSecondsAsClock(cadence.intervalSeconds)}
+                {cadence.sets != null
+                  ? ` — ${cadence.sets} ${cadence.sets === 1 ? "set" : "sets"} regardless of your rounds`
+                  : ""}
+                .
+              </div>
+            )}
             <div className="space-y-2">
               <Label htmlFor="se-rounds">Rounds</Label>
               <Input

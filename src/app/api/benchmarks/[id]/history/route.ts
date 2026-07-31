@@ -126,6 +126,7 @@ export async function GET(
         prescribedCaloriesMale: crossfitWorkoutMovements.prescribedCaloriesMale,
         prescribedCaloriesFemale:
           crossfitWorkoutMovements.prescribedCaloriesFemale,
+        isSideCadence: crossfitWorkoutMovements.isSideCadence,
       })
       .from(crossfitWorkoutMovements)
       .where(eq(crossfitWorkoutMovements.crossfitWorkoutId, id));
