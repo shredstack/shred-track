@@ -15,7 +15,10 @@ import {
   sideCadenceSetCount,
   splitSideCadence,
 } from "./side-cadence";
-import { decomposeAmrapScore } from "./score-decomposition";
+import {
+  decomposeAmrapScore,
+  genderAffectsDecomposition,
+} from "./score-decomposition";
 import { partRepsPerRound } from "./benchmark-stats";
 import type {
   WorkoutPartDisplay,
@@ -252,5 +255,67 @@ describe("decomposeAmrapScore with a side cadence", () => {
       isSideCadence: true,
     }));
     expect(decomposeAmrapScore(part, score, "F")).toBeNull();
+  });
+});
+
+describe("genderAffectsDecomposition", () => {
+  const score = { rounds: 4, remainderReps: 25 } as ScoreDisplay;
+
+  it("is false when the whole part prescribes the same work to both sides", () => {
+    expect(genderAffectsDecomposition(duDomination(), score)).toBe(false);
+  });
+
+  it("is true when a MAIN movement is gendered", () => {
+    const part = duDomination();
+    part.movements = [
+      mov("m-cal", "Echo Bike", {
+        metricType: "calories",
+        prescribedCaloriesMale: "20",
+        prescribedCaloriesFemale: "16",
+      }),
+      part.movements[2], // the box-jump cadence
+    ];
+    expect(genderAffectsDecomposition(part, score)).toBe(true);
+  });
+
+  it("is true when only the CADENCE movement is gendered — the cadence is\n     kept out of perMovementTotals, so it needs its own comparison or the\n     'set your gender' nudge silently never fires", () => {
+    // "AMRAP 12: 24 DU + 12 T2B, every 2:00 do 15/12 cal Assault Bike" —
+    // identical main task for both sides, gendered cadence target.
+    const part = duDomination();
+    part.movements = [
+      part.movements[0],
+      part.movements[1],
+      mov("m-bike", "Assault Bike", {
+        isSideCadence: true,
+        metricType: "calories",
+        prescribedCaloriesMale: "15",
+        prescribedCaloriesFemale: "12",
+      }),
+    ];
+
+    // Precondition: the main task really is identical across sides, so the
+    // old perMovementTotals-only comparison would have returned false.
+    const m = decomposeAmrapScore(part, score, "M")!;
+    const f = decomposeAmrapScore(part, score, "F")!;
+    expect(m.perMovementTotals).toEqual(f.perMovementTotals);
+    // ...while the rendered cadence numbers genuinely differ: 6 × 15 vs 6 × 12.
+    expect(m.sideCadence!.movements[0].total).toBe(90);
+    expect(f.sideCadence!.movements[0].total).toBe(72);
+
+    expect(genderAffectsDecomposition(part, score)).toBe(true);
+  });
+
+  it("is false when a cadence movement carries only one side's value — both\n     sides fall back to the same number, so a nudge would be noise", () => {
+    const part = duDomination();
+    part.movements = [
+      part.movements[0],
+      part.movements[1],
+      mov("m-bike", "Assault Bike", {
+        isSideCadence: true,
+        metricType: "calories",
+        prescribedCaloriesMale: "15",
+      }),
+    ];
+    expect(genderAffectsDecomposition(part, score)).toBe(false);
   });
 });

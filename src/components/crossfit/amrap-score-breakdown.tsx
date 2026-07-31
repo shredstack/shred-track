@@ -2,7 +2,10 @@
 
 import { useMemo, useState } from "react";
 import { ChevronRight, Check, X } from "lucide-react";
-import { decomposeAmrapScore } from "@/lib/crossfit/score-decomposition";
+import {
+  decomposeAmrapScore,
+  genderAffectsDecomposition,
+} from "@/lib/crossfit/score-decomposition";
 import { formatSecondsAsClock as formatClock } from "@/lib/crossfit/duration-parser";
 import type { WorkoutPartDisplay, ScoreDisplay } from "@/types/crossfit";
 import { useUserProfile } from "@/hooks/useProfile";
@@ -41,15 +44,12 @@ export function AmrapScoreBreakdown({ part, score }: AmrapScoreBreakdownProps) {
 
   // Does the Rx actually differ by gender for this workout? Only then does the
   // chosen/guessed side change the numbers — otherwise a picker or "set your
-  // gender" nudge would be pure noise. Compare the two sides' movement totals.
-  const genderMatters = useMemo(() => {
-    const m = decomposeAmrapScore(part, score, "M");
-    const f = decomposeAmrapScore(part, score, "F");
-    return (
-      JSON.stringify(m?.perMovementTotals) !==
-      JSON.stringify(f?.perMovementTotals)
-    );
-  }, [part, score]);
+  // gender" nudge would be pure noise. Covers the side cadence as well as the
+  // main task, since a gendered cadence target moves the numbers on its own.
+  const genderMatters = useMemo(
+    () => genderAffectsDecomposition(part, score),
+    [part, score]
+  );
 
   if (!decomposed) return null;
   if (decomposed.rounds.length === 0) return null;

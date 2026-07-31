@@ -369,5 +369,44 @@ export function decomposeAmrapScore(
   };
 }
 
+/**
+ * Does the athlete's Rx side actually change any number in the breakdown?
+ * Only then is a "set your gender" nudge or an M/F picker worth showing —
+ * otherwise it's pure noise on a workout that prescribes the same work to
+ * everyone.
+ *
+ * Compares every gender-sensitive quantity: the per-movement round totals AND
+ * the side-cadence totals. The cadence needs its own comparison because it is
+ * deliberately kept out of `perMovementTotals` — a gendered cadence target
+ * ("every 2:00 do 15/12 cal") moves the displayed numbers even when the main
+ * task is identical for both sides.
+ *
+ * Deliberately ignores `genderUncertain`: that flips whenever one side falls
+ * back to the other's value, which happens even when the resulting number is
+ * the same for both — comparing it would fire the nudge on workouts where the
+ * choice changes nothing.
+ */
+export function genderAffectsDecomposition(
+  part: WorkoutPartDisplay,
+  score: ScoreDisplay
+): boolean {
+  const quantities = (gender: AthleteGender) => {
+    const d = decomposeAmrapScore(part, score, gender);
+    if (!d) return null;
+    return {
+      main: d.perMovementTotals,
+      cadence: d.sideCadence?.movements.map((m) => ({
+        workoutMovementId: m.workoutMovementId,
+        perSet: m.perSet,
+        total: m.total,
+        unit: m.unit,
+      })),
+    };
+  };
+  return (
+    JSON.stringify(quantities("M")) !== JSON.stringify(quantities("F"))
+  );
+}
+
 // Re-export RepSchemeParsed for convenience to consumers of this module.
 export type { RepSchemeParsed };
