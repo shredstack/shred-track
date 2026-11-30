@@ -64,7 +64,11 @@ jobs:
       - name: Setup Supabase CLI
         uses: supabase/setup-cli@v1
         with:
-          version: latest
+          # Pinned: CLI v3 rejects the [inbucket] section in supabase/config.toml
+          # ("no longer supported. Use local_smtp instead"), which broke the
+          # 2026-11-30 deploy. Bump deliberately, after migrating config.toml and
+          # upgrading the local CLI to match.
+          version: 2.122.1
 
       - name: Check migration status before deployment
         env:
