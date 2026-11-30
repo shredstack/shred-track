@@ -2,16 +2,6 @@
 
 @AGENTS.md
 
-## End-of-Session Wrap-up
-
-After completing a session of coding work (a feature, fix, or refactor is done), **always** finish by giving Sarah a ready-to-use commit message and PR title + description for the changes. Don't wait to be asked, and don't commit or push unless she says so.
-
-- Base them on the actual diff (`git diff main --stat` and the relevant hunks), not on memory of the conversation.
-- Provide: (1) a PR title, (2) a PR description, and (3) a commit message. If the branch has several logical changes, suggest how to split the commits.
-- PR description structure: **Why**, **What changed** (grouped by area: database, app code, scripts, docs), **Before merging / deploying** (only when there are risks: destructive migrations, backups, env/config changes, deploy ordering), and a **Testing** checklist.
-- Only state what was actually verified. Don't claim tests or migrations passed unless you ran them; phrase the Testing section as a checklist.
-- **Copy/paste-friendly formatting:** never nest code fences inside a fenced block (it breaks the rendering when pasted into GitHub). Write the description to a file in the scratchpad directory, copy it to the clipboard with `pbcopy`, and give the full file path. Use indented code blocks inside the description instead of triple-backtick fences.
-
 ## Architecture Notes
 
 ShredTrack is a mobile-first web application for HYROX and CrossFit athletes to track workouts, log scores with granular scaling detail, follow periodized training plans, and compete with community members.

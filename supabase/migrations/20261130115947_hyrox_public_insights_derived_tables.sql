@@ -17,6 +17,11 @@
 -- whichever database it is called in. It refuses to run when the raw tables
 -- are empty so it can never wipe prod's derived data by accident.
 
+-- Prod has a server-wide statement_timeout of 2 min, and the initial refresh
+-- at the end of this file aggregates ~1.6M split rows. Lift the limit for
+-- this migration's session so the deploy can't be cancelled mid-way.
+SET statement_timeout = 0;
+
 -- 1. Convert the aggregates materialized view into a regular table -----------
 -- (A materialized view depends on its source tables; a table can be
 -- populated from elsewhere.) Same name + columns, so existing readers are

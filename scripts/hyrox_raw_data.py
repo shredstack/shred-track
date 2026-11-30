@@ -62,17 +62,26 @@ def backup(env: str, db_url: str | None, out_dir: str | None):
     out = Path(out_dir) if out_dir else DATA_DIR / (
         f"hyrox_raw_{env}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
     )
-    out.mkdir(parents=True, exist_ok=False)
+    if out.exists():
+        raise click.UsageError(f"{out} already exists")
+    # Write into <out>.partial and rename at the end, so an interrupted dump
+    # never looks like a complete backup.
+    partial = out.with_name(out.name + ".partial")
+    partial.mkdir(parents=True, exist_ok=False)
 
     counts: dict[str, int] = {}
     with _connect(url) as conn:
         # One snapshot across all three tables so FKs line up.
         conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
         with conn.cursor() as cur:
+            # Supabase sets a server-wide statement_timeout (2 min in prod);
+            # COPYing ~1.6M split rows over the network takes longer.
+            # SET LOCAL scopes this to the backup's own transaction.
+            cur.execute("SET LOCAL statement_timeout = 0")
             for table in TABLES:
                 cur.execute(sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(table)))
                 counts[table] = cur.fetchone()[0]
-                path = out / f"{table}.csv.gz"
+                path = partial / f"{table}.csv.gz"
                 logger.info(f"Dumping {table} ({counts[table]:,} rows) → {path}")
                 copy_sql = sql.SQL("COPY (SELECT * FROM {}) TO STDOUT (FORMAT csv, HEADER)").format(
                     sql.Identifier(table)
@@ -84,10 +93,11 @@ def backup(env: str, db_url: str | None, out_dir: str | None):
     if counts["hyrox_public_results"] == 0:
         logger.warning("Source has 0 results — this snapshot is empty.")
 
-    (out / "manifest.json").write_text(json.dumps(
+    (partial / "manifest.json").write_text(json.dumps(
         {"source_env": env, "created_at": datetime.now().isoformat(), "row_counts": counts},
         indent=2,
     ))
+    partial.rename(out)
     size_mb = sum(p.stat().st_size for p in out.iterdir()) / 1e6
     logger.info(f"Backup complete: {out} ({size_mb:.1f} MB)")
 
