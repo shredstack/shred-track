@@ -2,6 +2,16 @@
 
 @AGENTS.md
 
+## End-of-Session Wrap-up
+
+After completing a session of coding work (a feature, fix, or refactor is done), **always** finish by giving Sarah a ready-to-use commit message and PR title + description for the changes. Don't wait to be asked, and don't commit or push unless she says so.
+
+- Base them on the actual diff (`git diff main --stat` and the relevant hunks), not on memory of the conversation.
+- Provide: (1) a PR title, (2) a PR description, and (3) a commit message. If the branch has several logical changes, suggest how to split the commits.
+- PR description structure: **Why**, **What changed** (grouped by area: database, app code, scripts, docs), **Before merging / deploying** (only when there are risks: destructive migrations, backups, env/config changes, deploy ordering), and a **Testing** checklist.
+- Only state what was actually verified. Don't claim tests or migrations passed unless you ran them; phrase the Testing section as a checklist.
+- **Copy/paste-friendly formatting:** never nest code fences inside a fenced block (it breaks the rendering when pasted into GitHub). Write the description to a file in the scratchpad directory, copy it to the clipboard with `pbcopy`, and give the full file path. Use indented code blocks inside the description instead of triple-backtick fences.
+
 ## Architecture Notes
 
 ShredTrack is a mobile-first web application for HYROX and CrossFit athletes to track workouts, log scores with granular scaling detail, follow periodized training plans, and compete with community members.
@@ -249,6 +259,10 @@ Before writing a migration:
 - Are RLS policies correctly configured for new tables?
 - Are appropriate indexes added for columns used in WHERE clauses or JOINs?
 - Do new NOT NULL columns have sensible defaults or a data backfill step?
+
+### HYROX Public Race Data (size budget)
+
+Prod runs on the Supabase free tier (500 MB). Scraped HYROX race data is **local-only**: `hyrox_public_results` / `hyrox_public_splits` are empty in prod. App code must read only the derived tables (`hyrox_public_division_aggregates`, `hyrox_public_event_cohort_aggregates`, `hyrox_public_finish_quantiles`, `hyrox_public_events`, `hyrox_predictor_models`). If a feature needs a new view of the public data, add a derived table to `refresh_hyrox_public_insights()` and `scripts/publish_insights.py` rather than querying raw rows. See `scripts/README.md`.
 
 ## Database Seeds
 

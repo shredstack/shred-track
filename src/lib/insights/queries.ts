@@ -1,13 +1,18 @@
 /**
  * Database queries for HYROX Field Insights.
  *
- * All queries read from the `hyrox_public_division_aggregates` materialized view
- * or from `hyrox_public_events`. Never returns raw athlete rows.
+ * All queries read from the small derived tables (`hyrox_public_division_aggregates`,
+ * `hyrox_public_event_cohort_aggregates`, `hyrox_public_finish_quantiles`) or
+ * from `hyrox_public_events`. The raw results/splits tables are empty in prod.
  */
 
 import { db } from "@/db";
-import { hyroxPublicEvents } from "@/db/schema";
-import { sql, inArray, desc } from "drizzle-orm";
+import {
+  hyroxPublicEvents,
+  hyroxPublicEventCohortAggregates,
+  hyroxPublicFinishQuantiles,
+} from "@/db/schema";
+import { sql, inArray, desc, asc, and, eq } from "drizzle-orm";
 import type { DivisionKey } from "@/lib/hyrox-data";
 
 export type { DivisionKey };
@@ -114,45 +119,47 @@ export async function getComparisons(
   bottom20: SegmentAggregate[];
   average: SegmentAggregate[];
 }> {
-  // Average — from the materialized view
-  const average = await getAverages(division, eventId);
+  // Top/bottom 20 are precomputed per race (raw splits aren't kept in prod).
+  const [average, cohortRows] = await Promise.all([
+    getAverages(division, eventId),
+    db
+      .select({
+        cohort: hyroxPublicEventCohortAggregates.cohort,
+        segmentType: hyroxPublicEventCohortAggregates.segmentType,
+        segmentLabel: hyroxPublicEventCohortAggregates.segmentLabel,
+        meanSeconds: hyroxPublicEventCohortAggregates.meanSeconds,
+      })
+      .from(hyroxPublicEventCohortAggregates)
+      .where(
+        and(
+          eq(hyroxPublicEventCohortAggregates.divisionKey, division),
+          eq(hyroxPublicEventCohortAggregates.eventId, eventId),
+        ),
+      )
+      .orderBy(asc(hyroxPublicEventCohortAggregates.segmentLabel)),
+  ]);
 
-  // Top/bottom 20 — computed from raw splits, scoped to this event
-  const top20Rows = await db.execute(sql`
-    SELECT
-      s.segment_type AS "segmentType",
-      s.segment_label AS "segmentLabel",
-      AVG(s.time_seconds)::float AS "meanSeconds"
-    FROM hyrox_public_splits s
-    JOIN hyrox_public_results r ON r.id = s.result_id
-    WHERE r.division_key = ${division}
-    AND r.event_id = ${eventId}::uuid
-    AND r.is_dnf = false
-    AND r.division_rank <= 20
-    GROUP BY s.segment_type, s.segment_label
-    ORDER BY s.segment_label
-  `);
-
-  const bottom20Rows = await db.execute(sql`
-    SELECT
-      s.segment_type AS "segmentType",
-      s.segment_label AS "segmentLabel",
-      AVG(s.time_seconds)::float AS "meanSeconds"
-    FROM hyrox_public_splits s
-    JOIN hyrox_public_results r ON r.id = s.result_id
-    WHERE r.division_key = ${division}
-    AND r.event_id = ${eventId}::uuid
-    AND r.is_dnf = false
-    AND r.division_rank > r.field_size_division - 20
-    GROUP BY s.segment_type, s.segment_label
-    ORDER BY s.segment_label
-  `);
+  const toSegment = ({ segmentType, segmentLabel, meanSeconds }: (typeof cohortRows)[number]) =>
+    ({ segmentType, segmentLabel, meanSeconds }) as SegmentAggregate;
 
   return {
-    top20: top20Rows as unknown as SegmentAggregate[],
-    bottom20: bottom20Rows as unknown as SegmentAggregate[],
+    top20: cohortRows.filter((r) => r.cohort === "top20").map(toSegment),
+    bottom20: cohortRows.filter((r) => r.cohort === "bottom20").map(toSegment),
     average,
   };
+}
+
+/**
+ * Finish-time quantiles (index 0..100 → seconds) for a division, ascending.
+ * Empty when the division has no public results.
+ */
+export async function getFinishQuantiles(division: string): Promise<number[]> {
+  const rows = await db
+    .select({ finishTimeSeconds: hyroxPublicFinishQuantiles.finishTimeSeconds })
+    .from(hyroxPublicFinishQuantiles)
+    .where(eq(hyroxPublicFinishQuantiles.divisionKey, division))
+    .orderBy(asc(hyroxPublicFinishQuantiles.quantile));
+  return rows.map((r) => r.finishTimeSeconds);
 }
 
 /**

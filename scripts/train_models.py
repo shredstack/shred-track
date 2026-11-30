@@ -33,6 +33,8 @@ from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import accuracy_score, mean_absolute_error, r2_score
 from sklearn.model_selection import cross_val_score, train_test_split
 
+from hyrox_scraper.env import resolve_db_url
+
 logger = logging.getLogger("train_models")
 
 
@@ -189,6 +191,35 @@ def load_training_data(db_url: str, division: str) -> pd.DataFrame:
 
     logger.info(f"Loaded {len(df)} complete results for {division}")
     return df
+
+
+def remap_event_ids(source_url: str, target_url: str, event_ids: list[str]) -> list[str]:
+    """Translate source-DB event UUIDs to the target DB's UUIDs via external_id."""
+    if source_url == target_url or not event_ids:
+        return event_ids
+
+    with psycopg.connect(source_url, row_factory=dict_row) as conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT id::text AS id, external_id FROM hyrox_public_events WHERE id = ANY(%s::uuid[])",
+            (event_ids,),
+        )
+        ext_by_id = {r["id"]: r["external_id"] for r in cur.fetchall()}
+
+    with psycopg.connect(target_url, row_factory=dict_row, prepare_threshold=None) as conn, \
+            conn.cursor() as cur:
+        cur.execute(
+            "SELECT id::text AS id, external_id FROM hyrox_public_events WHERE external_id = ANY(%s)",
+            (list(ext_by_id.values()),),
+        )
+        id_by_ext = {r["external_id"]: r["id"] for r in cur.fetchall()}
+
+    missing = [ext for ext in ext_by_id.values() if ext not in id_by_ext]
+    if missing:
+        logger.warning(
+            f"  {len(missing)} training event(s) not in target DB yet — run "
+            "publish_insights.py first so the insights UI can list them"
+        )
+    return sorted(id_by_ext[ext] for ext in ext_by_id.values() if ext in id_by_ext)
 
 
 def train_finish_time_model(
@@ -370,14 +401,21 @@ def save_model_to_db(
 @click.option("--dry-run", is_flag=True, help="Train but don't save to DB")
 @click.option("--env", "env_file", default="local",
               type=click.Choice(["local", "prod"]),
-              help="Environment to use: 'local' reads ../.env.local, 'prod' reads ../.env.prod")
+              help="Where to SAVE models: 'local' reads ../.env.local, 'prod' reads ../.env.prod")
 @click.option("--db-url", default=None,
-              help="Explicit Postgres connection string (overrides --env)")
-def main(division: str | None, all_divisions: bool, dry_run: bool, env_file: str, db_url: str | None):
+              help="Explicit Postgres connection string for saving models (overrides --env)")
+@click.option("--source-db-url", default=None,
+              help="Postgres URL to read raw training data from "
+                   "(default: DATABASE_URL in ../.env.local — raw data isn't kept in prod)")
+def main(division: str | None, all_divisions: bool, dry_run: bool, env_file: str,
+         db_url: str | None, source_db_url: str | None):
     """Train LightGBM + RF models for the HYROX Finish Time Predictor."""
 
     # Set up logging to console + file
     setup_logging(env_file)
+
+    # Raw results/splits only live in the local DB.
+    source_url = resolve_db_url("local", source_db_url)
 
     # Resolve DB URL: explicit flag > env file > environment variable
     if not db_url:
@@ -422,7 +460,7 @@ def main(division: str | None, all_divisions: bool, dry_run: bool, env_file: str
         logger.info(f"Training models for {div}")
         logger.info(f"{'='*50}")
 
-        df = load_training_data(db_url, div)
+        df = load_training_data(source_url, div)
         if len(df) < 100:
             logger.warning(f"Only {len(df)} results for {div} — skipping (need ≥100)")
             continue
@@ -430,7 +468,13 @@ def main(division: str | None, all_divisions: bool, dry_run: bool, env_file: str
         training_n = len(df)
         # Snapshot the distinct races in the (post-filter) training set so the
         # insights UI can show users exactly which races went into the model.
-        training_event_ids = sorted(df["event_id"].dropna().unique().tolist())
+        # Event UUIDs can differ between the source (local) and target DB, so
+        # translate them via external_id.
+        source_event_ids = sorted(df["event_id"].dropna().unique().tolist())
+        training_event_ids = (
+            source_event_ids if dry_run
+            else remap_event_ids(source_url, db_url, source_event_ids)
+        )
         logger.info(f"  Training set spans {len(training_event_ids)} races")
 
         # 1. GBM finish time (median)

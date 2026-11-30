@@ -182,14 +182,14 @@ class HyroxDB:
 
         return stats
 
-    def refresh_materialized_view(self) -> None:
-        """Refresh the division aggregates materialized view."""
-        logger.info("Refreshing materialized view hyrox_public_division_aggregates...")
+    def refresh_insights(self) -> None:
+        """Recompute the derived insight tables from the raw results/splits."""
+        logger.info("Refreshing derived insight tables (refresh_hyrox_public_insights)...")
         with self._connect() as conn:
             with conn.cursor() as cur:
-                cur.execute("REFRESH MATERIALIZED VIEW hyrox_public_division_aggregates")
+                cur.execute("SELECT refresh_hyrox_public_insights()")
                 conn.commit()
-        logger.info("Materialized view refreshed.")
+        logger.info("Insight tables refreshed. Publish to prod with: uv run publish_insights.py --env prod")
 
     def get_event_by_external_id(self, external_id: str) -> dict | None:
         """Lookup an event by external_id."""

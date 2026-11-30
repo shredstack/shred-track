@@ -47,6 +47,7 @@ __pycache__/
 .venv/
 scripts/logs/
 scripts/models/
+scripts/data/
 
 # claude code instructions (specs are local-only)
 claude_code_instructions/*
