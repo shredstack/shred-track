@@ -67,7 +67,11 @@ def backup(env: str, db_url: str | None, out_dir: str | None):
     # Write into <out>.partial and rename at the end, so an interrupted dump
     # never looks like a complete backup.
     partial = out.with_name(out.name + ".partial")
-    partial.mkdir(parents=True, exist_ok=False)
+    if partial.exists():
+        raise click.UsageError(
+            f"{partial} is left over from an interrupted backup — delete it and re-run"
+        )
+    partial.mkdir(parents=True)
 
     counts: dict[str, int] = {}
     with _connect(url) as conn:

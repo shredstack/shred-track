@@ -57,7 +57,7 @@ uv run scrape_hyrox.py --since 2026-01-01 --events "Las Vegas" --pick
 uv run scrape_hyrox.py --since 2024-04-01 --no-refresh-insights
 
 # Replay only the dropped detail pages from a previous run's error file
-uv run scrape_hyrox.py --retry-failed logs/scrape_errors_20260426_150500.json --env prod
+uv run scrape_hyrox.py --retry-failed logs/scrape_errors_20260426_150500.json
 ```
 
 ### How It Works
