@@ -19,6 +19,8 @@ import {
 import { eq, and, desc, sql, count } from "drizzle-orm";
 import { STATION_ORDER, type DivisionKey, REFERENCE_TIMES, RUN_REFERENCE, ROXZONE_REFERENCE, RUN_REFERENCES_BY_SEGMENT } from "@/lib/hyrox-data";
 import { predict, loadModel } from "./tree-predictor";
+import { getFinishQuantiles } from "./queries";
+import { percentileFromQuantiles } from "./percentile";
 
 // Fade factors: average run slowdown from Run 1 → Run k, derived from public data.
 // Placeholder values — will be refined from actual aggregates after first scrape.
@@ -350,16 +352,9 @@ export async function generatePrediction(userId: string): Promise<PredictionResu
     ? Math.round(mlFinishHigh * mlWeight + syntheticFinish * (1 + spreadPct) * syntheticWeight)
     : Math.round(predicted * (1 + spreadPct));
 
-  // Compute percentile from public data
-  const percentileRows = await db.execute(sql`
-    SELECT
-      COUNT(*) FILTER (WHERE finish_time_seconds <= ${predicted})::float /
-      NULLIF(COUNT(*)::float, 0) * 100 AS percentile
-    FROM hyrox_public_results
-    WHERE division_key = ${features.divisionKey}
-    AND is_dnf = false
-  `);
-  const percentile = (percentileRows as unknown as Array<{ percentile: number }>)[0]?.percentile ?? 50;
+  // Compute percentile from the public finish-time distribution
+  const quantiles = await getFinishQuantiles(features.divisionKey);
+  const percentile = percentileFromQuantiles(quantiles, predicted) ?? 50;
 
   // Bottleneck
   const bottleneck = await findBottleneck(features);

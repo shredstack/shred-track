@@ -10,6 +10,7 @@ import {
   doublePrecision,
   date,
   jsonb,
+  unique,
   uniqueIndex,
   index,
   foreignKey,
@@ -1852,8 +1853,64 @@ export const hyroxPublicSplits = pgTable(
   ]
 );
 
-// Materialized view `hyrox_public_division_aggregates` is defined in the SQL migration.
-// Query it with db.execute(sql`SELECT ... FROM hyrox_public_division_aggregates ...`).
+// --- Derived insight tables ---
+// Production keeps only these small aggregate tables. The raw results/splits
+// above live in the local DB (scraper + model training) and are empty in prod.
+// `refresh_hyrox_public_insights()` recomputes these from the raw tables, and
+// scripts/publish_insights.py copies them to prod.
+
+export const hyroxPublicDivisionAggregates = pgTable(
+  "hyrox_public_division_aggregates",
+  {
+    divisionKey: text("division_key").notNull(),
+    // NULL = all events combined
+    eventId: uuid("event_id").references(() => hyroxPublicEvents.id, { onDelete: "cascade" }),
+    segmentType: text("segment_type").notNull(),
+    segmentLabel: text("segment_label").notNull(),
+    n: integer("n").notNull(),
+    meanSeconds: numeric("mean_seconds", { precision: 10, scale: 2, mode: "number" }).notNull(),
+    medianSeconds: numeric("median_seconds", { precision: 10, scale: 2, mode: "number" }).notNull(),
+    p10: numeric("p10", { precision: 10, scale: 2, mode: "number" }).notNull(),
+    p25: numeric("p25", { precision: 10, scale: 2, mode: "number" }).notNull(),
+    p75: numeric("p75", { precision: 10, scale: 2, mode: "number" }).notNull(),
+    p90: numeric("p90", { precision: 10, scale: 2, mode: "number" }).notNull(),
+    stddevSeconds: numeric("stddev_seconds", { precision: 10, scale: 2, mode: "number" }),
+  },
+  (table) => [
+    unique("hyrox_public_division_aggregates_unique")
+      .on(table.divisionKey, table.eventId, table.segmentType, table.segmentLabel)
+      .nullsNotDistinct(),
+  ]
+);
+
+export const hyroxPublicEventCohortAggregates = pgTable(
+  "hyrox_public_event_cohort_aggregates",
+  {
+    divisionKey: text("division_key").notNull(),
+    eventId: uuid("event_id").notNull().references(() => hyroxPublicEvents.id, { onDelete: "cascade" }),
+    cohort: text("cohort").$type<"top20" | "bottom20">().notNull(),
+    segmentType: text("segment_type").notNull(),
+    segmentLabel: text("segment_label").notNull(),
+    n: integer("n").notNull(),
+    meanSeconds: numeric("mean_seconds", { precision: 10, scale: 2, mode: "number" }).notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.divisionKey, table.eventId, table.cohort, table.segmentType, table.segmentLabel],
+    }),
+  ]
+);
+
+export const hyroxPublicFinishQuantiles = pgTable(
+  "hyrox_public_finish_quantiles",
+  {
+    divisionKey: text("division_key").notNull(),
+    quantile: smallint("quantile").notNull(),
+    finishTimeSeconds: numeric("finish_time_seconds", { precision: 10, scale: 2, mode: "number" }).notNull(),
+    n: integer("n").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.divisionKey, table.quantile] })]
+);
 
 export const userPublicRaceClaims = pgTable(
   "user_public_race_claims",

@@ -834,8 +834,8 @@ class HyroxScraper:
               help="Interactive mode: discover events then choose which to scrape")
 @click.option("--dry-run", is_flag=True, help="Parse + print, don't write to DB")
 @click.option("--force", is_flag=True, help="Re-scrape all events even if already complete in DB")
-@click.option("--refresh-mv/--no-refresh-mv", default=True,
-              help="Refresh materialized view after scraping")
+@click.option("--refresh-insights/--no-refresh-insights", "refresh_mv", default=True,
+              help="Recompute the derived insight tables after scraping")
 @click.option("--retry-failed", "retry_failed", default=None,
               type=click.Path(exists=True, dir_okay=False),
               help="Replay only the dropped detail-page fetches from a previous run's "
@@ -871,6 +871,13 @@ def main(
 
     if since is None and not retry_failed:
         raise click.UsageError("--since is required unless --retry-failed is provided")
+
+    if env_file == "prod" and not db_url:
+        raise click.UsageError(
+            "Raw scraped data no longer lives in prod (it pushed the database past the "
+            "free-tier size limit). Scrape into your local DB (the default), then run "
+            "`uv run publish_insights.py --env prod` to push the small derived tables."
+        )
 
     # Set up logging to console + file
     setup_logging(env_file)
@@ -933,9 +940,9 @@ def main(
         scraper.replay_failures(Path(retry_failed))
         if refresh_mv and db and not dry_run:
             try:
-                db.refresh_materialized_view()
+                db.refresh_insights()
             except Exception as e:
-                logger.error(f"Failed to refresh materialized view: {e}")
+                logger.error(f"Failed to refresh insight tables: {e}")
         scraper.print_summary()
         return
 
@@ -991,12 +998,12 @@ def main(
                 "error": str(e),
             })
 
-    # Step 3: Refresh materialized view
+    # Step 3: Recompute derived insight tables
     if refresh_mv and db and not dry_run:
         try:
-            db.refresh_materialized_view()
+            db.refresh_insights()
         except Exception as e:
-            logger.error(f"Failed to refresh materialized view: {e}")
+            logger.error(f"Failed to refresh insight tables: {e}")
 
     # Step 4: Print summary
     scraper.print_summary()

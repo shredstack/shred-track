@@ -250,6 +250,10 @@ Before writing a migration:
 - Are appropriate indexes added for columns used in WHERE clauses or JOINs?
 - Do new NOT NULL columns have sensible defaults or a data backfill step?
 
+### HYROX Public Race Data (size budget)
+
+Prod runs on the Supabase free tier (500 MB). Scraped HYROX race data is **local-only**: `hyrox_public_results` / `hyrox_public_splits` are empty in prod. App code must read only the derived tables (`hyrox_public_division_aggregates`, `hyrox_public_event_cohort_aggregates`, `hyrox_public_finish_quantiles`, `hyrox_public_events`, `hyrox_predictor_models`). If a feature needs a new view of the public data, add a derived table to `refresh_hyrox_public_insights()` and `scripts/publish_insights.py` rather than querying raw rows. See `scripts/README.md`.
+
 ## Database Seeds
 
 **Default: a new seed belongs in `src/db/seeds/`.** Only fall back to `src/db/` (root) if the seed genuinely can't be made idempotent. Production never picks up anything outside `src/db/seeds/`, so a root-only seed that's useful in production is a bug — expect a PR comment asking to move it.
